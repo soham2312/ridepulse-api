@@ -107,14 +107,71 @@ public final class ApiDtos {
 
     public record RideSummaryDto(
             Long id,
+            Long creatorId,
+            String hostUsername,
+            String hostAvatarUrl,
             String title,
             String description,
             String routeSummary,
             String rideStyle,
             Integer distanceKm,
+            Integer maxRiders,
+            int participantCount,
+            int stopCount,
+            boolean joinedByMe,
             String status,
             String startTime,
             List<String> tags
+    ) {}
+
+    public record RideParticipantDto(
+            Long riderId,
+            String username,
+            String displayName,
+            String avatarUrl,
+            String bikeModel,
+            String role,
+            String joinedAt
+    ) {}
+
+    public record RideStopDto(
+            Long id,
+            String name,
+            String stopType,
+            double lat,
+            double lng,
+            int orderIndex,
+            String plannedArrival
+    ) {}
+
+    public record RideDetailResponse(
+            RideSummaryDto ride,
+            List<RideParticipantDto> participants,
+            List<RideStopDto> stops
+    ) {}
+
+    public record CreateRideStopRequest(
+            String name,
+            String stopType,
+            Double lat,
+            Double lng,
+            String plannedArrival
+    ) {}
+
+    public record CreateRideRequest(
+            String title,
+            String description,
+            String routeSummary,
+            String rideStyle,
+            Integer distanceKm,
+            String startTime,
+            Double startLat,
+            Double startLng,
+            Double endLat,
+            Double endLng,
+            Integer maxRiders,
+            List<Long> optionIds,
+            List<CreateRideStopRequest> stops
     ) {}
 
     public record ErrorResponse(String error, String message) {}
