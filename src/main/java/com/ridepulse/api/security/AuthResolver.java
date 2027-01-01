@@ -21,4 +21,19 @@ public class AuthResolver {
         }
         return jwtService.verifyAndExtractRiderId(token);
     }
+
+    public Long optionalRiderId(String authorizationHeader) {
+        if (authorizationHeader == null || !authorizationHeader.startsWith("Bearer ")) {
+            return null;
+        }
+        String token = authorizationHeader.substring("Bearer ".length()).trim();
+        if (token.isEmpty()) {
+            return null;
+        }
+        try {
+            return jwtService.verifyAndExtractRiderId(token);
+        } catch (UnauthorizedException ex) {
+            return null;
+        }
+    }
 }

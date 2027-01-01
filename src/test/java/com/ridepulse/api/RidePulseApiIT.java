@@ -3,11 +3,14 @@ package com.ridepulse.api;
 import com.ridepulse.api.dto.ApiDtos.AuthSessionResponse;
 import com.ridepulse.api.dto.ApiDtos.CompleteSignupRequest;
 import com.ridepulse.api.dto.ApiDtos.CreateOptionRequest;
+import com.ridepulse.api.dto.ApiDtos.CreateRideRequest;
+import com.ridepulse.api.dto.ApiDtos.CreateRideStopRequest;
 import com.ridepulse.api.dto.ApiDtos.GoogleAuthRequest;
 import com.ridepulse.api.dto.ApiDtos.GoogleAuthResponse;
 import com.ridepulse.api.dto.ApiDtos.GoogleUserInfo;
 import com.ridepulse.api.dto.ApiDtos.PreferenceCatalogResponse;
 import com.ridepulse.api.dto.ApiDtos.PreferenceOptionDto;
+import com.ridepulse.api.dto.ApiDtos.RideDetailResponse;
 import com.ridepulse.api.dto.ApiDtos.RideSummaryDto;
 import com.ridepulse.api.dto.ApiDtos.RiderPreferenceDto;
 import com.ridepulse.api.dto.ApiDtos.RiderProfileResponse;
@@ -339,7 +342,7 @@ class RidePulseApiIT {
 
         // 3. Save updated Ride DNA preferences including the new custom option
         List<Long> nextIds = List.of(initialOptionIds.get(0), customOptId);
-        ResponseEntity<List<RiderPreferenceDto>> prefsRes = restTemplate.exchange(
+        ResponseEntity<List<RideSummaryDto>> prefsRes = restTemplate.exchange(
                 "/api/riders/me/preferences",
                 HttpMethod.PUT,
                 new HttpEntity<>(new UpdatePreferencesRequest(nextIds), headers),
@@ -349,5 +352,108 @@ class RidePulseApiIT {
         assertNotNull(prefsRes.getBody());
         assertEquals(2, prefsRes.getBody().size());
         assertTrue(prefsRes.getBody().stream().anyMatch(p -> "misty_tea_ridges".equals(p.optionCode())));
+    }
+
+    @Test
+    @Order(9)
+    void cut2PostRideJoinLeaveAndStopsFlowAgainstPostgres() {
+        // 1. Guest cannot post or join a ride
+        ResponseEntity<String> guestPost = restTemplate.postForEntity(
+                "/api/rides",
+                new CreateRideRequest("Unauthorized Ride", null, "A -> B", "chill", 100, "2027-03-01T05:00:00Z", null, null, null, null, 10, List.of(), List.of()),
+                String.class
+        );
+        assertEquals(HttpStatus.UNAUTHORIZED, guestPost.getStatusCode());
+
+        // 2. Host creates a new upcoming trip with 2 planned stops and riding style tags
+        HttpHeaders hostHeaders = new HttpHeaders();
+        hostHeaders.setBearerAuth(accessJwt);
+
+        CreateRideRequest createReq = new CreateRideRequest(
+                "Nandi Sunrise & Coffee Run",
+                "Early morning twisty climb followed by highway breakfast.",
+                "Hebbal -> Nandi Hills -> Devanahalli",
+                "spirited",
+                140,
+                "2027-03-15T00:30:00Z",
+                13.0358, 77.5970,
+                13.3702, 77.6835,
+                10,
+                initialOptionIds,
+                List.of(
+                        new CreateRideStopRequest("Esteem Mall Meetup", "meetup", 13.0475, 77.5934, "2027-03-15T00:30:00Z"),
+                        new CreateRideStopRequest("Nandi Peak Viewpoint", "destination", 13.3702, 77.6835, "2027-03-15T02:00:00Z")
+                )
+        );
+
+        ResponseEntity<RideDetailResponse> createdRes = restTemplate.exchange(
+                "/api/rides",
+                HttpMethod.POST,
+                new HttpEntity<>(createReq, hostHeaders),
+                RideDetailResponse.class
+        );
+        assertEquals(HttpStatus.CREATED, createdRes.getStatusCode());
+        assertNotNull(createdRes.getBody());
+
+        Long rideId = createdRes.getBody().ride().id();
+        assertEquals("Nandi Sunrise & Coffee Run", createdRes.getBody().ride().title());
+        assertEquals(1, createdRes.getBody().ride().participantCount());
+        assertEquals(2, createdRes.getBody().ride().stopCount());
+        assertTrue(createdRes.getBody().ride().joinedByMe());
+        assertEquals(2, createdRes.getBody().stops().size());
+        assertEquals("host", createdRes.getBody().participants().get(0).role());
+
+        // 3. Second rider signs up and joins the ride
+        when(googleTokenVerifier.verify(null, "ya29.it-second-rider"))
+                .thenReturn(new GoogleUserInfo("google-it-sub-200", "Meera Nair", "https://example.com/meera.jpg"));
+
+        GoogleAuthResponse secondAuth = restTemplate.postForEntity(
+                "/api/auth/google",
+                new GoogleAuthRequest(null, "ya29.it-second-rider"),
+                GoogleAuthResponse.class
+        ).getBody();
+        assertNotNull(secondAuth);
+
+        AuthSessionResponse secondSession = restTemplate.postForEntity(
+                "/api/auth/complete-signup",
+                new CompleteSignupRequest(secondAuth.onboardingToken(), "meera_ktm", "Meera Nair", null, "KTM Duke 390", initialOptionIds),
+                AuthSessionResponse.class
+        ).getBody();
+        assertNotNull(secondSession);
+
+        HttpHeaders secondHeaders = new HttpHeaders();
+        secondHeaders.setBearerAuth(secondSession.token());
+
+        ResponseEntity<RideDetailResponse> joinedRes = restTemplate.exchange(
+                "/api/rides/" + rideId + "/join",
+                HttpMethod.POST,
+                new HttpEntity<>(secondHeaders),
+                RideDetailResponse.class
+        );
+        assertEquals(HttpStatus.OK, joinedRes.getStatusCode());
+        assertNotNull(joinedRes.getBody());
+        assertEquals(2, joinedRes.getBody().ride().participantCount());
+        assertTrue(joinedRes.getBody().ride().joinedByMe());
+
+        // 4. Second rider leaves the ride
+        ResponseEntity<RideDetailResponse> leftRes = restTemplate.exchange(
+                "/api/rides/" + rideId + "/join",
+                HttpMethod.DELETE,
+                new HttpEntity<>(secondHeaders),
+                RideDetailResponse.class
+        );
+        assertEquals(HttpStatus.OK, leftRes.getStatusCode());
+        assertNotNull(leftRes.getBody());
+        assertEquals(1, leftRes.getBody().ride().participantCount());
+        assertFalse(leftRes.getBody().ride().joinedByMe());
+
+        // 5. Host cannot leave their own ride
+        ResponseEntity<String> hostLeaveRes = restTemplate.exchange(
+                "/api/rides/" + rideId + "/join",
+                HttpMethod.DELETE,
+                new HttpEntity<>(hostHeaders),
+                String.class
+        );
+        assertEquals(HttpStatus.BAD_REQUEST, hostLeaveRes.getStatusCode());
     }
 }

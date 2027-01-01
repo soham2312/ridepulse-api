@@ -1,0 +1,57 @@
+databaseChangeLog:
+  - changeSet:
+      id: 018-seed-host-participants-and-stops
+      author: ridepulse
+      changes:
+        - sql:
+            sql: |
+              -- Ensure every seeded ride has its creator recorded as host in ride_participants
+              insert into public.ride_participants (ride_id, rider_id, role, status)
+              select r.id, r.creator_id, 'host', 'joined'
+              from public.rides r
+              on conflict (ride_id, rider_id) do nothing;
+
+              -- Seed ordered stops (meetup -> fuel -> food -> viewpoint -> destination) for ongoing & upcoming trips
+              with stop_seeds(ride_slug, name, stop_type, lat, lng, order_index, planned_arrival) as (
+                values
+                  ('t2w-038-ajanta-ellora', 'Hebbal Flyover Shell Meetup', 'meetup', 13.0358, 77.5970, 1, '2026-12-28T00:30:00Z'::timestamptz),
+                  ('t2w-038-ajanta-ellora', 'Chitradurga Fuel & Chai', 'fuel', 14.2251, 76.3980, 2, '2026-12-28T03:30:00Z'::timestamptz),
+                  ('t2w-038-ajanta-ellora', 'Bijapur Gol Gumbaz Lunch', 'food', 16.8302, 75.7100, 3, '2026-12-28T08:00:00Z'::timestamptz),
+                  ('t2w-038-ajanta-ellora', 'Aurangabad Base Camp', 'destination', 19.8762, 75.3433, 4, '2026-12-29T11:30:00Z'::timestamptz),
+
+                  ('western-ghats-kudremukha-live', 'Nelamangala Toll Meetup', 'meetup', 13.0998, 77.3929, 1, '2027-01-01T00:00:00Z'::timestamptz),
+                  ('western-ghats-kudremukha-live', 'Hassan Fuel & Breakfast', 'food', 13.0033, 76.1004, 2, '2027-01-01T02:45:00Z'::timestamptz),
+                  ('western-ghats-kudremukha-live', 'Kudremukha Ridge Viewpoint', 'destination', 13.2226, 75.2510, 3, '2027-01-01T06:30:00Z'::timestamptz),
+
+                  ('t2w-039-coast-palolem', 'NICE Road Tumkur Exit Meetup', 'meetup', 13.0450, 77.4950, 1, '2027-01-23T00:00:00Z'::timestamptz),
+                  ('t2w-039-coast-palolem', 'Shimoga Fuel Top-up', 'fuel', 13.9299, 75.5681, 2, '2027-01-23T04:00:00Z'::timestamptz),
+                  ('t2w-039-coast-palolem', 'Honnavar Coastal Highway Viewpoint', 'viewpoint', 14.2798, 74.4439, 3, '2027-01-23T08:00:00Z'::timestamptz),
+                  ('t2w-039-coast-palolem', 'Palolem Beach Camp', 'destination', 15.0100, 74.0232, 4, '2027-01-23T11:30:00Z'::timestamptz),
+
+                  ('coorg-mandalpatti-weekend', 'Mysore Road Rajarajeshwari Arch', 'meetup', 12.9279, 77.5150, 1, '2027-02-06T00:30:00Z'::timestamptz),
+                  ('coorg-mandalpatti-weekend', 'Kushalnagar Estate Breakfast', 'food', 12.4602, 75.9597, 2, '2027-02-06T03:45:00Z'::timestamptz),
+                  ('coorg-mandalpatti-weekend', 'Mandalpatti Peak Viewpoint', 'destination', 12.5480, 75.7010, 3, '2027-02-06T06:00:00Z'::timestamptz),
+
+                  ('yercaud-20-hairpins', 'Silk Board Junction Rollout', 'meetup', 12.9177, 77.6238, 1, '2027-01-17T00:00:00Z'::timestamptz),
+                  ('yercaud-20-hairpins', 'Krishnagiri HP Fuel Stop', 'fuel', 12.5186, 78.2137, 2, '2027-01-17T01:30:00Z'::timestamptz),
+                  ('yercaud-20-hairpins', 'Yercaud Lake & 20th Hairpin', 'destination', 11.7753, 78.2093, 3, '2027-01-17T04:00:00Z'::timestamptz),
+
+                  ('nandi-lepakshi-breakfast', 'Hebbal Esteem Mall Meetup', 'meetup', 13.0475, 77.5934, 1, '2027-01-10T00:15:00Z'::timestamptz),
+                  ('nandi-lepakshi-breakfast', 'Chikkaballapur Highway Chai', 'food', 13.4355, 77.7315, 2, '2027-01-10T01:30:00Z'::timestamptz),
+                  ('nandi-lepakshi-breakfast', 'Lepakshi Veerabhadra Temple', 'destination', 13.8031, 77.6094, 3, '2027-01-10T03:00:00Z'::timestamptz)
+              )
+              insert into public.ride_stops (ride_id, name, stop_type, lat, lng, order_index, planned_arrival)
+              select r.id, s.name, s.stop_type, s.lat, s.lng, s.order_index, s.planned_arrival
+              from stop_seeds s
+              join public.rides r on r.slug = s.ride_slug
+              where not exists (
+                select 1 from public.ride_stops existing
+                where existing.ride_id = r.id and existing.order_index = s.order_index
+              );
+      rollback:
+        - sql:
+            sql: |
+              delete from public.ride_stops
+              where ride_id in (
+                select id from public.rides where slug is not null
+              );

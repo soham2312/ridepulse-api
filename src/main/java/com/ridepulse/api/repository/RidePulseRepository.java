@@ -1,7 +1,12 @@
 package com.ridepulse.api.repository;
 
+import com.ridepulse.api.dto.ApiDtos.CreateRideRequest;
+import com.ridepulse.api.dto.ApiDtos.CreateRideStopRequest;
 import com.ridepulse.api.dto.ApiDtos.PreferenceCategoryDto;
 import com.ridepulse.api.dto.ApiDtos.PreferenceOptionDto;
+import com.ridepulse.api.dto.ApiDtos.RideDetailResponse;
+import com.ridepulse.api.dto.ApiDtos.RideParticipantDto;
+import com.ridepulse.api.dto.ApiDtos.RideStopDto;
 import com.ridepulse.api.dto.ApiDtos.RideSummaryDto;
 import com.ridepulse.api.dto.ApiDtos.RiderPreferenceDto;
 import com.ridepulse.api.dto.ApiDtos.RiderProfileResponse;
@@ -23,9 +28,14 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Optional;
+import java.util.Set;
 
 @Repository
 public class RidePulseRepository {
+
+    private static final Set<String> ALLOWED_STOP_TYPES = Set.of(
+            "meetup", "fuel", "food", "viewpoint", "destination"
+    );
 
     private static final RowMapper<RiderSummaryDto> RIDER_ROW_MAPPER = (rs, rowNum) -> {
         Timestamp createdTs = rs.getTimestamp("created_at");
@@ -339,16 +349,37 @@ public class RidePulseRepository {
         );
     }
 
-    public List<RideSummaryDto> findRides(String status, String optionCode) {
+    public List<RideSummaryDto> findRides(String status, String optionCode, Long viewerRiderId) {
         String normalizedStatus = (status == null || status.isBlank())
                 ? "all"
                 : status.trim().toLowerCase(Locale.ROOT);
 
         List<Object> params = new ArrayList<>();
+        params.add(viewerRiderId == null ? -1L : viewerRiderId);
+
         StringBuilder sql = new StringBuilder("""
-                select r.id, r.title, r.description, r.route_summary, r.ride_style,
-                       r.distance_km, r.status, r.start_time
+                select r.id,
+                       r.creator_id,
+                       host.username as host_username,
+                       host.avatar_url as host_avatar_url,
+                       r.title,
+                       r.description,
+                       r.route_summary,
+                       r.ride_style,
+                       r.distance_km,
+                       r.max_riders,
+                       (select count(*) from public.ride_participants rp
+                        where rp.ride_id = r.id and rp.status = 'joined') as participant_count,
+                       (select count(*) from public.ride_stops rs
+                        where rs.ride_id = r.id) as stop_count,
+                       exists (
+                           select 1 from public.ride_participants rp
+                           where rp.ride_id = r.id and rp.rider_id = ? and rp.status = 'joined'
+                       ) as joined_by_me,
+                       r.status,
+                       r.start_time
                 from public.rides r
+                join public.riders host on host.id = r.creator_id
                 """);
 
         if ("all".equals(normalizedStatus)) {
@@ -384,24 +415,296 @@ public class RidePulseRepository {
 
         List<RideSummaryDto> base = jdbcTemplate.query(
                 sql.toString(),
-                (rs, rowNum) -> new RideSummaryDto(
-                        rs.getLong("id"),
-                        rs.getString("title"),
-                        rs.getString("description"),
-                        rs.getString("route_summary"),
-                        rs.getString("ride_style"),
-                        (Integer) rs.getObject("distance_km"),
-                        rs.getString("status"),
-                        rs.getTimestamp("start_time").toInstant().toString(),
-                        new ArrayList<>()
-                ),
+                (rs, rowNum) -> mapRideSummary(rs),
                 params.toArray()
         );
 
+        return attachTagsToRides(base);
+    }
+
+    public RideDetailResponse getRideDetail(Long rideId, Long viewerRiderId) {
+        List<RideSummaryDto> found = jdbcTemplate.query(
+                """
+                select r.id,
+                       r.creator_id,
+                       host.username as host_username,
+                       host.avatar_url as host_avatar_url,
+                       r.title,
+                       r.description,
+                       r.route_summary,
+                       r.ride_style,
+                       r.distance_km,
+                       r.max_riders,
+                       (select count(*) from public.ride_participants rp
+                        where rp.ride_id = r.id and rp.status = 'joined') as participant_count,
+                       (select count(*) from public.ride_stops rs
+                        where rs.ride_id = r.id) as stop_count,
+                       exists (
+                           select 1 from public.ride_participants rp
+                           where rp.ride_id = r.id and rp.rider_id = ? and rp.status = 'joined'
+                       ) as joined_by_me,
+                       r.status,
+                       r.start_time
+                from public.rides r
+                join public.riders host on host.id = r.creator_id
+                where r.id = ?
+                """,
+                (rs, rowNum) -> mapRideSummary(rs),
+                viewerRiderId == null ? -1L : viewerRiderId,
+                rideId
+        );
+
+        if (found.isEmpty()) {
+            throw new NoSuchElementException("Ride not found");
+        }
+
+        RideSummaryDto rideWithTags = attachTagsToRides(found).get(0);
+
+        List<RideParticipantDto> participants = jdbcTemplate.query(
+                """
+                select rd.id as rider_id,
+                       rd.username,
+                       rd.display_name,
+                       rd.avatar_url,
+                       rd.bike_model,
+                       rp.role,
+                       rp.joined_at
+                from public.ride_participants rp
+                join public.riders rd on rd.id = rp.rider_id
+                where rp.ride_id = ? and rp.status = 'joined'
+                order by case rp.role when 'host' then 0 else 1 end, rp.joined_at asc
+                """,
+                (rs, rowNum) -> new RideParticipantDto(
+                        rs.getLong("rider_id"),
+                        rs.getString("username"),
+                        rs.getString("display_name"),
+                        rs.getString("avatar_url"),
+                        rs.getString("bike_model"),
+                        rs.getString("role"),
+                        rs.getTimestamp("joined_at").toInstant().toString()
+                ),
+                rideId
+        );
+
+        List<RideStopDto> stops = jdbcTemplate.query(
+                """
+                select id, name, stop_type, lat, lng, order_index, planned_arrival
+                from public.ride_stops
+                where ride_id = ?
+                order by order_index asc, id asc
+                """,
+                (rs, rowNum) -> {
+                    Timestamp arrival = rs.getTimestamp("planned_arrival");
+                    return new RideStopDto(
+                            rs.getLong("id"),
+                            rs.getString("name"),
+                            rs.getString("stop_type"),
+                            rs.getDouble("lat"),
+                            rs.getDouble("lng"),
+                            rs.getInt("order_index"),
+                            arrival != null ? arrival.toInstant().toString() : null
+                    );
+                },
+                rideId
+        );
+
+        return new RideDetailResponse(rideWithTags, participants, stops);
+    }
+
+    @Transactional
+    public RideDetailResponse createRide(Long creatorId, CreateRideRequest req) {
+        if (req.title() == null || req.title().isBlank()) {
+            throw new IllegalArgumentException("Ride title is required");
+        }
+        if (req.routeSummary() == null || req.routeSummary().isBlank()) {
+            throw new IllegalArgumentException("Route summary is required (e.g. Bangalore -> Coorg)");
+        }
+        if (req.startTime() == null || req.startTime().isBlank()) {
+            throw new IllegalArgumentException("Start date/time is required");
+        }
+
+        Instant parsedStart;
+        try {
+            parsedStart = Instant.parse(req.startTime().trim());
+        } catch (Exception ex) {
+            throw new IllegalArgumentException("startTime must be an ISO-8601 timestamp (e.g. 2027-02-14T05:30:00Z)");
+        }
+
+        if (req.maxRiders() != null && req.maxRiders() < 2) {
+            throw new IllegalArgumentException("maxRiders must be at least 2");
+        }
+        if (req.distanceKm() != null && req.distanceKm() < 1) {
+            throw new IllegalArgumentException("distanceKm must be greater than 0");
+        }
+
+        List<Long> uniqueOptionIds = req.optionIds() == null
+                ? List.of()
+                : req.optionIds().stream().distinct().toList();
+        validateActiveOptionIds(uniqueOptionIds);
+
+        String rideStyle = (req.rideStyle() == null || req.rideStyle().isBlank())
+                ? "touring"
+                : req.rideStyle().trim().toLowerCase(Locale.ROOT);
+
+        double startLat = req.startLat() != null ? req.startLat() : 12.9716;
+        double startLng = req.startLng() != null ? req.startLng() : 77.5946;
+        double endLat = req.endLat() != null ? req.endLat() : startLat;
+        double endLng = req.endLng() != null ? req.endLng() : startLng;
+
+        Long rideId = jdbcTemplate.queryForObject(
+                """
+                insert into public.rides (
+                    creator_id, title, description, route_summary, ride_style,
+                    distance_km, start_time, start_lat, start_lng, end_lat, end_lng,
+                    max_riders, status
+                )
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned')
+                returning id
+                """,
+                Long.class,
+                creatorId,
+                req.title().trim(),
+                trimToNull(req.description()),
+                req.routeSummary().trim(),
+                rideStyle,
+                req.distanceKm(),
+                Timestamp.from(parsedStart),
+                startLat,
+                startLng,
+                endLat,
+                endLng,
+                req.maxRiders()
+        );
+
+        if (rideId == null) {
+            throw new IllegalStateException("Failed to create ride");
+        }
+
+        // Creator is automatically registered as host
+        jdbcTemplate.update(
+                """
+                insert into public.ride_participants (ride_id, rider_id, role, status)
+                values (?, ?, 'host', 'joined')
+                """,
+                rideId, creatorId
+        );
+
+        for (Long optionId : uniqueOptionIds) {
+            jdbcTemplate.update(
+                    "insert into public.ride_preference_tags (ride_id, option_id) values (?, ?) on conflict do nothing",
+                    rideId, optionId
+            );
+        }
+
+        if (req.stops() != null) {
+            int orderIndex = 1;
+            for (CreateRideStopRequest stop : req.stops()) {
+                if (stop.name() == null || stop.name().isBlank()) {
+                    continue;
+                }
+                String stopType = (stop.stopType() == null || !ALLOWED_STOP_TYPES.contains(stop.stopType().trim().toLowerCase(Locale.ROOT)))
+                        ? "meetup"
+                        : stop.stopType().trim().toLowerCase(Locale.ROOT);
+
+                Timestamp arrivalTs = null;
+                if (stop.plannedArrival() != null && !stop.plannedArrival().isBlank()) {
+                    try {
+                        arrivalTs = Timestamp.from(Instant.parse(stop.plannedArrival().trim()));
+                    } catch (Exception ex) {
+                        throw new IllegalArgumentException("Stop plannedArrival must be ISO-8601 timestamp");
+                    }
+                }
+
+                jdbcTemplate.update(
+                        """
+                        insert into public.ride_stops (ride_id, name, stop_type, lat, lng, order_index, planned_arrival)
+                        values (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        rideId,
+                        stop.name().trim(),
+                        stopType,
+                        stop.lat() != null ? stop.lat() : startLat,
+                        stop.lng() != null ? stop.lng() : startLng,
+                        orderIndex++,
+                        arrivalTs
+                );
+            }
+        }
+
+        return getRideDetail(rideId, creatorId);
+    }
+
+    @Transactional
+    public RideDetailResponse joinRide(Long rideId, Long riderId) {
+        RideSummaryDto ride = getRideDetail(rideId, riderId).ride();
+
+        if (!"planned".equals(ride.status()) && !"active".equals(ride.status())) {
+            throw new IllegalArgumentException("Only upcoming or ongoing rides can be joined");
+        }
+        if (ride.joinedByMe()) {
+            return getRideDetail(rideId, riderId);
+        }
+        if (ride.maxRiders() != null && ride.participantCount() >= ride.maxRiders()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This ride has reached its maximum rider capacity");
+        }
+
+        jdbcTemplate.update(
+                """
+                insert into public.ride_participants (ride_id, rider_id, role, status)
+                values (?, ?, 'rider', 'joined')
+                on conflict (ride_id, rider_id)
+                do update set status = 'joined', joined_at = now()
+                """,
+                rideId, riderId
+        );
+
+        return getRideDetail(rideId, riderId);
+    }
+
+    @Transactional
+    public RideDetailResponse leaveRide(Long rideId, Long riderId) {
+        RideSummaryDto ride = getRideDetail(rideId, riderId).ride();
+        if (ride.creatorId().equals(riderId)) {
+            throw new IllegalArgumentException("The ride host cannot leave their own trip");
+        }
+
+        jdbcTemplate.update(
+                """
+                update public.ride_participants
+                set status = 'left'
+                where ride_id = ? and rider_id = ?
+                """,
+                rideId, riderId
+        );
+
+        return getRideDetail(rideId, riderId);
+    }
+
+    private RideSummaryDto mapRideSummary(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new RideSummaryDto(
+                rs.getLong("id"),
+                rs.getLong("creator_id"),
+                rs.getString("host_username"),
+                rs.getString("host_avatar_url"),
+                rs.getString("title"),
+                rs.getString("description"),
+                rs.getString("route_summary"),
+                rs.getString("ride_style"),
+                (Integer) rs.getObject("distance_km"),
+                (Integer) rs.getObject("max_riders"),
+                rs.getInt("participant_count"),
+                rs.getInt("stop_count"),
+                rs.getBoolean("joined_by_me"),
+                rs.getString("status"),
+                rs.getTimestamp("start_time").toInstant().toString(),
+                new ArrayList<>()
+        );
+    }
+
+    private List<RideSummaryDto> attachTagsToRides(List<RideSummaryDto> base) {
         if (base.isEmpty()) {
             return base;
         }
-
         Map<Long, List<String>> tagMap = new LinkedHashMap<>();
         String placeholders = String.join(",", base.stream().map(r -> "?").toList());
         jdbcTemplate.query(
@@ -419,8 +722,22 @@ public class RidePulseRepository {
 
         return base.stream()
                 .map(r -> new RideSummaryDto(
-                        r.id(), r.title(), r.description(), r.routeSummary(), r.rideStyle(),
-                        r.distanceKm(), r.status(), r.startTime(), tagMap.getOrDefault(r.id(), List.of())
+                        r.id(),
+                        r.creatorId(),
+                        r.hostUsername(),
+                        r.hostAvatarUrl(),
+                        r.title(),
+                        r.description(),
+                        r.routeSummary(),
+                        r.rideStyle(),
+                        r.distanceKm(),
+                        r.maxRiders(),
+                        r.participantCount(),
+                        r.stopCount(),
+                        r.joinedByMe(),
+                        r.status(),
+                        r.startTime(),
+                        tagMap.getOrDefault(r.id(), List.of())
                 ))
                 .toList();
     }
@@ -451,6 +768,12 @@ public class RidePulseRepository {
         if (validCount == null || validCount != uniqueIds.size()) {
             throw new IllegalArgumentException("One or more preference optionIds are invalid or inactive");
         }
+    }
+
+    private String trimToNull(String val) {
+        if (val == null) return null;
+        String trimmed = val.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     private String slugify(String input) {
