@@ -1,0 +1,150 @@
+databaseChangeLog:
+  - changeSet:
+      id: 001-enable-pgcrypto
+      author: ridepulse
+      changes:
+        - sql:
+            sql: |
+              create extension if not exists "pgcrypto";
+      rollback:
+        - sql:
+            sql: |
+              -- Keep pgcrypto extension enabled on rollback (shared by Supabase).
+
+  - changeSet:
+      id: 002-create-riders-table
+      author: ridepulse
+      changes:
+        - sql:
+            sql: |
+              create table if not exists public.riders (
+                  id uuid primary key references auth.users(id) on delete cascade,
+                  username text unique not null,
+                  full_name text,
+                  avatar_url text,
+                  bike_model text,
+                  ride_preferences text[] default '{}',
+                  created_at timestamptz not null default now()
+              );
+
+              create index if not exists idx_riders_preferences
+                  on public.riders using gin (ride_preferences);
+      rollback:
+        - sql:
+            sql: |
+              drop table if exists public.riders;
+
+  - changeSet:
+      id: 003-create-rides-table
+      author: ridepulse
+      changes:
+        - sql:
+            sql: |
+              create table if not exists public.rides (
+                  id uuid primary key default gen_random_uuid(),
+                  creator_id uuid not null references public.riders(id) on delete cascade,
+                  title text not null,
+                  description text,
+                  ride_style text not null default 'chill',
+                  start_time timestamptz not null,
+                  start_lat double precision not null,
+                  start_lng double precision not null,
+                  end_lat double precision not null,
+                  end_lng double precision not null,
+                  route_polyline text,
+                  max_riders integer,
+                  status text not null default 'planned' check (status in ('planned', 'active', 'completed', 'cancelled')),
+                  created_at timestamptz not null default now()
+              );
+
+              create index if not exists idx_rides_status_start_time
+                  on public.rides (status, start_time);
+      rollback:
+        - sql:
+            sql: |
+              drop table if exists public.rides;
+
+  - changeSet:
+      id: 004-create-ride-participants-table
+      author: ridepulse
+      changes:
+        - sql:
+            sql: |
+              create table if not exists public.ride_participants (
+                  id uuid primary key default gen_random_uuid(),
+                  ride_id uuid not null references public.rides(id) on delete cascade,
+                  rider_id uuid not null references public.riders(id) on delete cascade,
+                  role text not null default 'rider' check (role in ('host', 'rider')),
+                  status text not null default 'joined' check (status in ('joined', 'left')),
+                  joined_at timestamptz not null default now(),
+                  unique (ride_id, rider_id)
+              );
+      rollback:
+        - sql:
+            sql: |
+              drop table if exists public.ride_participants;
+
+  - changeSet:
+      id: 005-create-ride-stops-table
+      author: ridepulse
+      changes:
+        - sql:
+            sql: |
+              create table if not exists public.ride_stops (
+                  id uuid primary key default gen_random_uuid(),
+                  ride_id uuid not null references public.rides(id) on delete cascade,
+                  name text not null,
+                  stop_type text not null default 'meetup' check (stop_type in ('meetup', 'fuel', 'food', 'viewpoint', 'destination')),
+                  lat double precision not null,
+                  lng double precision not null,
+                  order_index integer not null,
+                  planned_arrival timestamptz
+              );
+
+              create index if not exists idx_ride_stops_ride_order
+                  on public.ride_stops (ride_id, order_index);
+      rollback:
+        - sql:
+            sql: |
+              drop table if exists public.ride_stops;
+
+  - changeSet:
+      id: 006-create-rider-locations-table
+      author: ridepulse
+      changes:
+        - sql:
+            sql: |
+              create table if not exists public.rider_locations (
+                  ride_id uuid not null references public.rides(id) on delete cascade,
+                  rider_id uuid not null references public.riders(id) on delete cascade,
+                  lat double precision not null,
+                  lng double precision not null,
+                  heading real,
+                  speed real,
+                  updated_at timestamptz not null default now(),
+                  primary key (ride_id, rider_id)
+              );
+      rollback:
+        - sql:
+            sql: |
+              drop table if exists public.rider_locations;
+
+  - changeSet:
+      id: 007-create-friendships-table
+      author: ridepulse
+      changes:
+        - sql:
+            sql: |
+              create table if not exists public.friendships (
+                  id uuid primary key default gen_random_uuid(),
+                  requester_id uuid not null references public.riders(id) on delete cascade,
+                  addressee_id uuid not null references public.riders(id) on delete cascade,
+                  status text not null default 'pending' check (status in ('pending', 'accepted', 'blocked')),
+                  created_at timestamptz not null default now(),
+                  unique (requester_id, addressee_id),
+                  check (requester_id <> addressee_id)
+              );
+      rollback:
+        - sql:
+            sql: |
+              drop table if exists public.friendships;
