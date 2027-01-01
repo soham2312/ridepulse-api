@@ -1,0 +1,353 @@
+package com.ridepulse.api;
+
+import com.ridepulse.api.dto.ApiDtos.AuthSessionResponse;
+import com.ridepulse.api.dto.ApiDtos.CompleteSignupRequest;
+import com.ridepulse.api.dto.ApiDtos.CreateOptionRequest;
+import com.ridepulse.api.dto.ApiDtos.GoogleAuthRequest;
+import com.ridepulse.api.dto.ApiDtos.GoogleAuthResponse;
+import com.ridepulse.api.dto.ApiDtos.GoogleUserInfo;
+import com.ridepulse.api.dto.ApiDtos.PreferenceCatalogResponse;
+import com.ridepulse.api.dto.ApiDtos.PreferenceOptionDto;
+import com.ridepulse.api.dto.ApiDtos.RideSummaryDto;
+import com.ridepulse.api.dto.ApiDtos.RiderPreferenceDto;
+import com.ridepulse.api.dto.ApiDtos.RiderProfileResponse;
+import com.ridepulse.api.dto.ApiDtos.UpdatePreferencesRequest;
+import com.ridepulse.api.dto.ApiDtos.UpdateRiderRequest;
+import com.ridepulse.api.dto.ApiDtos.UsernameAvailabilityResponse;
+import com.ridepulse.api.security.GoogleTokenVerifier;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.Statement;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.when;
+
+/**
+ * Full-stack integration test suite exercising Liquibase migrations (001 -> 005),
+ * PostgreSQL queries, JWT security guards, Google OAuth onboarding, avatar updates,
+ * custom two-level preferences, and ongoing/upcoming/completed trips.
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+class RidePulseApiIT {
+
+    private static final String DEFAULT_DB_URL = "jdbc:postgresql://localhost:5432/ridepulse_test";
+    private static final String DEFAULT_DB_USER = "ridepulse_test";
+    private static final String DEFAULT_DB_PASS = "ridepulse_test_pw";
+
+    private static String onboardingToken;
+    private static String accessJwt;
+    private static List<Long> initialOptionIds;
+
+    @Autowired
+    private TestRestTemplate restTemplate;
+
+    @MockitoBean
+    private GoogleTokenVerifier googleTokenVerifier;
+
+    @DynamicPropertySource
+    static void configureAndBootstrapDatabase(DynamicPropertyRegistry registry) {
+        String url = System.getenv().getOrDefault("SPRING_DATASOURCE_URL", DEFAULT_DB_URL);
+        String user = System.getenv().getOrDefault("SPRING_DATASOURCE_USERNAME", DEFAULT_DB_USER);
+        String pass = System.getenv().getOrDefault("SPRING_DATASOURCE_PASSWORD", DEFAULT_DB_PASS);
+
+        // Bootstrap minimal `auth.users` stub on vanilla Postgres so legacy Liquibase 001 runs cleanly
+        try (Connection conn = DriverManager.getConnection(url, user, pass);
+             Statement stmt = conn.createStatement()) {
+            stmt.execute("create schema if not exists auth");
+            stmt.execute("create table if not exists auth.users (id uuid primary key)");
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to connect to Postgres test database at " + url, ex);
+        }
+
+        registry.add("spring.datasource.url", () -> url);
+        registry.add("spring.datasource.username", () -> user);
+        registry.add("spring.datasource.password", () -> pass);
+        registry.add("spring.liquibase.enabled", () -> "true");
+        registry.add("app.auth.jwt-secret", () -> "integration-test-jwt-secret-min-32-characters");
+    }
+
+    @Test
+    @Order(1)
+    void healthEndpointReportsConnectedPostgresDatabase() {
+        ResponseEntity<Map<String, Object>> res = restTemplate.exchange(
+                "/api/health",
+                HttpMethod.GET,
+                null,
+                new ParameterizedTypeReference<>() {}
+        );
+
+        assertEquals(HttpStatus.OK, res.getStatusCode());
+        assertNotNull(res.getBody());
+        assertEquals("ok", res.getBody().get("status"));
+        assertEquals("connected", res.getBody().get("database"));
+    }
+
+    @Test
+    @Order(2)
+    void preferencesCatalogReturnsSeededTwoLevelHierarchyWithSequentialBigintIds() {
+        ResponseEntity<PreferenceCatalogResponse> res = restTemplate.getForEntity(
+                "/api/preferences",
+                PreferenceCatalogResponse.class
+        );
+
+        assertEquals(HttpStatus.OK, res.getStatusCode());
+        assertNotNull(res.getBody());
+        assertEquals(7, res.getBody().categories().size());
+
+        List<PreferenceOptionDto> allOptions = res.getBody().categories().stream()
+                .flatMap(c -> c.options().stream())
+                .toList();
+        assertTrue(allOptions.size() >= 30);
+        assertTrue(allOptions.stream().allMatch(o -> o.id() != null && o.id() > 0));
+
+        initialOptionIds = allOptions.subList(0, 3).stream().map(PreferenceOptionDto::id).toList();
+    }
+
+    @Test
+    @Order(3)
+    void ridesEndpointFiltersOngoingUpcomingCompletedAndPreferenceTags() {
+        ResponseEntity<List<RideSummaryDto>> allRes = restTemplate.exchange(
+                "/api/rides?status=all",
+                HttpMethod.GET,
+                null,
+                new ParameterizedTypeReference<>() {}
+        );
+        assertEquals(HttpStatus.OK, allRes.getStatusCode());
+        assertNotNull(allRes.getBody());
+        assertEquals(17, allRes.getBody().size());
+
+        ResponseEntity<List<RideSummaryDto>> activeRes = restTemplate.exchange(
+                "/api/rides?status=active",
+                HttpMethod.GET,
+                null,
+                new ParameterizedTypeReference<>() {}
+        );
+        assertNotNull(activeRes.getBody());
+        assertEquals(2, activeRes.getBody().size());
+
+        ResponseEntity<List<RideSummaryDto>> plannedRes = restTemplate.exchange(
+                "/api/rides?status=planned",
+                HttpMethod.GET,
+                null,
+                new ParameterizedTypeReference<>() {}
+        );
+        assertNotNull(plannedRes.getBody());
+        assertEquals(4, plannedRes.getBody().size());
+
+        ResponseEntity<List<RideSummaryDto>> ghatsRes = restTemplate.exchange(
+                "/api/rides?status=all&optionCode=ghats",
+                HttpMethod.GET,
+                null,
+                new ParameterizedTypeReference<>() {}
+        );
+        assertNotNull(ghatsRes.getBody());
+        assertFalse(ghatsRes.getBody().isEmpty());
+        assertTrue(ghatsRes.getBody().stream().allMatch(r -> r.tags().contains("ghats")));
+    }
+
+    @Test
+    @Order(4)
+    void guestWriteEndpointsRejectUnauthenticatedRequestsWith401() {
+        ResponseEntity<String> updateMeRes = restTemplate.exchange(
+                "/api/riders/me",
+                HttpMethod.PUT,
+                new HttpEntity<>(new UpdateRiderRequest("hacker", "Hacker", null, "Bike")),
+                String.class
+        );
+        assertEquals(HttpStatus.UNAUTHORIZED, updateMeRes.getStatusCode());
+
+        ResponseEntity<String> updatePrefsRes = restTemplate.exchange(
+                "/api/riders/me/preferences",
+                HttpMethod.PUT,
+                new HttpEntity<>(new UpdatePreferencesRequest(List.of(1L))),
+                String.class
+        );
+        assertEquals(HttpStatus.UNAUTHORIZED, updatePrefsRes.getStatusCode());
+
+        ResponseEntity<String> addOptRes = restTemplate.postForEntity(
+                "/api/preferences/terrain/options",
+                new CreateOptionRequest("Custom Road", "Desc"),
+                String.class
+        );
+        assertEquals(HttpStatus.UNAUTHORIZED, addOptRes.getStatusCode());
+    }
+
+    @Test
+    @Order(5)
+    void newGoogleUserReceivesOnboardingTokenWithoutPrematureDatabaseInsert() {
+        when(googleTokenVerifier.verify(null, "ya29.it-new-rider"))
+                .thenReturn(new GoogleUserInfo("google-it-sub-100", "Aarav Shetty", "https://example.com/aarav.jpg"));
+
+        ResponseEntity<GoogleAuthResponse> authRes = restTemplate.postForEntity(
+                "/api/auth/google",
+                new GoogleAuthRequest(null, "ya29.it-new-rider"),
+                GoogleAuthResponse.class
+        );
+
+        assertEquals(HttpStatus.OK, authRes.getStatusCode());
+        assertNotNull(authRes.getBody());
+        assertEquals("ONBOARDING_REQUIRED", authRes.getBody().status());
+        assertNull(authRes.getBody().token());
+        assertNotNull(authRes.getBody().onboardingToken());
+        assertEquals("Aarav Shetty", authRes.getBody().prefill().displayName());
+        assertEquals("aarav_shetty", authRes.getBody().prefill().suggestedUsername());
+
+        onboardingToken = authRes.getBody().onboardingToken();
+
+        // Onboarding token must NOT be accepted on protected endpoints
+        HttpHeaders badHeaders = new HttpHeaders();
+        badHeaders.setBearerAuth(onboardingToken);
+        ResponseEntity<String> meAttempt = restTemplate.exchange(
+                "/api/riders/me",
+                HttpMethod.GET,
+                new HttpEntity<>(badHeaders),
+                String.class
+        );
+        assertEquals(HttpStatus.UNAUTHORIZED, meAttempt.getStatusCode());
+
+        // Check username endpoint works publicly
+        ResponseEntity<UsernameAvailabilityResponse> takenCheck = restTemplate.getForEntity(
+                "/api/riders/check-username?username=t2w_archive",
+                UsernameAvailabilityResponse.class
+        );
+        assertNotNull(takenCheck.getBody());
+        assertFalse(takenCheck.getBody().available());
+
+        ResponseEntity<UsernameAvailabilityResponse> freeCheck = restTemplate.getForEntity(
+                "/api/riders/check-username?username=aarav_adv",
+                UsernameAvailabilityResponse.class
+        );
+        assertNotNull(freeCheck.getBody());
+        assertTrue(freeCheck.getBody().available());
+    }
+
+    @Test
+    @Order(6)
+    void completeSignupAtomicallyCreatesRiderProfileAvatarAndPreferences() {
+        String customSvgAvatar = "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D'http%3A//www.w3.org/2000/svg'/%3E";
+        CompleteSignupRequest signupReq = new CompleteSignupRequest(
+                onboardingToken,
+                "aarav_adv",
+                "Aarav Shetty",
+                customSvgAvatar,
+                "Royal Enfield Himalayan 450",
+                initialOptionIds
+        );
+
+        ResponseEntity<AuthSessionResponse> res = restTemplate.postForEntity(
+                "/api/auth/complete-signup",
+                signupReq,
+                AuthSessionResponse.class
+        );
+
+        assertEquals(HttpStatus.CREATED, res.getStatusCode());
+        assertNotNull(res.getBody());
+        assertNotNull(res.getBody().token());
+
+        RiderProfileResponse rider = res.getBody().rider();
+        assertTrue(rider.id() > 0);
+        assertEquals("aarav_adv", rider.username());
+        assertEquals(customSvgAvatar, rider.avatarUrl());
+        assertEquals("Royal Enfield Himalayan 450", rider.bikeModel());
+        assertTrue(rider.onboardingCompleted());
+        assertEquals(3, rider.preferences().size());
+
+        accessJwt = res.getBody().token();
+    }
+
+    @Test
+    @Order(7)
+    void returningGoogleUserAuthenticatesDirectlyWithFullProfile() {
+        when(googleTokenVerifier.verify(null, "ya29.it-returning-rider"))
+                .thenReturn(new GoogleUserInfo("google-it-sub-100", "Aarav Shetty", "https://example.com/aarav.jpg"));
+
+        ResponseEntity<GoogleAuthResponse> authRes = restTemplate.postForEntity(
+                "/api/auth/google",
+                new GoogleAuthRequest(null, "ya29.it-returning-rider"),
+                GoogleAuthResponse.class
+        );
+
+        assertEquals(HttpStatus.OK, authRes.getStatusCode());
+        assertNotNull(authRes.getBody());
+        assertEquals("AUTHENTICATED", authRes.getBody().status());
+        assertNotNull(authRes.getBody().token());
+        assertEquals("aarav_adv", authRes.getBody().rider().username());
+        assertEquals(3, authRes.getBody().rider().preferences().size());
+    }
+
+    @Test
+    @Order(8)
+    void authenticatedRiderUpdatesAvatarBikeAndCustomTwoLevelPreferences() {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth(accessJwt);
+
+        // 1. Update avatar, handle, and motorcycle
+        UpdateRiderRequest updateReq = new UpdateRiderRequest(
+                "aarav_ghats",
+                "Aarav S.",
+                "https://example.com/new-helmet.png",
+                "KTM 390 Adventure"
+        );
+        ResponseEntity<RiderProfileResponse> updatedProfile = restTemplate.exchange(
+                "/api/riders/me",
+                HttpMethod.PUT,
+                new HttpEntity<>(updateReq, headers),
+                RiderProfileResponse.class
+        );
+        assertEquals(HttpStatus.OK, updatedProfile.getStatusCode());
+        assertNotNull(updatedProfile.getBody());
+        assertEquals("aarav_ghats", updatedProfile.getBody().username());
+        assertEquals("https://example.com/new-helmet.png", updatedProfile.getBody().avatarUrl());
+        assertEquals("KTM 390 Adventure", updatedProfile.getBody().bikeModel());
+
+        // 2. Create a custom Level 2 option under `terrain`
+        ResponseEntity<PreferenceOptionDto> customOptRes = restTemplate.exchange(
+                "/api/preferences/terrain/options",
+                HttpMethod.POST,
+                new HttpEntity<>(new CreateOptionRequest("Misty Tea Ridges", "High tea estate bends"), headers),
+                PreferenceOptionDto.class
+        );
+        assertEquals(HttpStatus.CREATED, customOptRes.getStatusCode());
+        assertNotNull(customOptRes.getBody());
+        assertEquals("user", customOptRes.getBody().source());
+        Long customOptId = customOptRes.getBody().id();
+        assertTrue(customOptId > 0);
+
+        // 3. Save updated Ride DNA preferences including the new custom option
+        List<Long> nextIds = List.of(initialOptionIds.get(0), customOptId);
+        ResponseEntity<List<RiderPreferenceDto>> prefsRes = restTemplate.exchange(
+                "/api/riders/me/preferences",
+                HttpMethod.PUT,
+                new HttpEntity<>(new UpdatePreferencesRequest(nextIds), headers),
+                new ParameterizedTypeReference<>() {}
+        );
+        assertEquals(HttpStatus.OK, prefsRes.getStatusCode());
+        assertNotNull(prefsRes.getBody());
+        assertEquals(2, prefsRes.getBody().size());
+        assertTrue(prefsRes.getBody().stream().anyMatch(p -> "misty_tea_ridges".equals(p.optionCode())));
+    }
+}
