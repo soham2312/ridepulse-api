@@ -1,0 +1,77 @@
+databaseChangeLog:
+  - changeSet:
+      id: 013-seed-preference-categories
+      author: ridepulse
+      changes:
+        - sql:
+            sql: |
+              insert into public.preference_categories (code, name, description, sort_order) values
+                ('terrain',    'Terrain & Road Type', 'What kind of roads you enjoy riding', 1),
+                ('distance',   'Ride Distance',       'Preferred total ride distance', 2),
+                ('duration',   'Trip Duration',       'How long you like to stay on the road', 3),
+                ('pace',       'Riding Pace',         'Your preferred group riding tempo', 4),
+                ('timing',     'Preferred Time',      'When you usually ride', 5),
+                ('experience', 'Experience Level',    'Your comfort level in group rides', 6),
+                ('bike_class', 'Bike Class',          'The style of motorcycle you ride', 7)
+              on conflict (code) do nothing;
+      rollback:
+        - sql:
+            sql: |
+              delete from public.preference_categories
+              where code in ('terrain', 'distance', 'duration', 'pace', 'timing', 'experience', 'bike_class');
+
+  - changeSet:
+      id: 014-seed-preference-options
+      author: ridepulse
+      changes:
+        - sql:
+            sql: |
+              with opts(cat_code, opt_code, opt_name, opt_desc, sort_order) as (
+                values
+                  ('terrain', 'hilly',              'Hilly Areas',              'Rolling hills and elevation climbs', 1),
+                  ('terrain', 'ghats',              'Ghats & Hairpins',         'Twisty mountain switchbacks', 2),
+                  ('terrain', 'forest_trails',      'Forest & Wildlife Trails', 'Jungle and reserve-adjacent roads', 3),
+                  ('terrain', 'coastal',            'Coastal & Beach Routes',   'Seaside highways and beaches', 4),
+                  ('terrain', 'backwaters_islands', 'Backwaters & Islands',     'Scenic island and backwater stretches', 5),
+                  ('terrain', 'highway',            'Open Highways',            'Fast multi-lane tarmac runs', 6),
+                  ('terrain', 'high_altitude',      'High Altitude Passes',     'Mountain passes and expeditions', 7),
+                  ('terrain', 'offroad',            'Trails & Off-Road',        'Gravel, dirt, and unmapped tracks', 8),
+                  ('terrain', 'coffee_estates',     'Coffee & Tea Estates',     'Misty estate bends and viewpoints', 9),
+
+                  ('distance', 'short_under_300',      'Under 300 km',    'Quick local loops and breakfast runs', 1),
+                  ('distance', 'medium_300_700',       '300 - 700 km',    'Classic weekend hill & ghat runs', 2),
+                  ('distance', 'long_700_1200',        '700 - 1,200 km',  'Extended multi-day highway & coast loops', 3),
+                  ('distance', 'expedition_1200_plus', '1,200+ km',       'Cross-state and Himalayan expeditions', 4),
+
+                  ('duration', 'breakfast_ride', 'Breakfast Ride', 'Half-day morning run', 1),
+                  ('duration', 'one_day',        '1 Day',          'Dawn-to-dusk return ride', 2),
+                  ('duration', 'weekend',        'Weekend (2-3d)', 'Saturday-Sunday getaway', 3),
+                  ('duration', 'multi_day',      'Multi-Day (4d+)','Long touring or expedition', 4),
+
+                  ('pace', 'chill',    'Chill & Scenic',   'Relaxed pace with photo & chai stops', 1),
+                  ('pace', 'touring',  'Steady Touring',   'Consistent group cruising speed', 2),
+                  ('pace', 'spirited', 'Spirited',         'Brisk pace through twisties', 3),
+
+                  ('timing', 'early_morning',    'Early Morning',  'Dawn rollouts before traffic', 1),
+                  ('timing', 'weekend_only',     'Weekends Only',  'Saturday and Sunday rides', 2),
+                  ('timing', 'long_weekend',     'Long Weekends',  '3+ day holiday breaks', 3),
+                  ('timing', 'seasonal_monsoon', 'Monsoon Rides',  'Mist, rain, and lush green ghats', 4),
+
+                  ('experience', 'beginner',     'Beginner',     'New to group riding', 1),
+                  ('experience', 'intermediate', 'Intermediate', 'Comfortable with ghats and 400+ km', 2),
+                  ('experience', 'veteran',      'Veteran',      'Multi-day and expedition ready', 3),
+
+                  ('bike_class', 'commuter_150_250', '150-250cc',          'Agile lightweights and street bikes', 1),
+                  ('bike_class', 'cruiser_350_plus', 'Cruiser (350cc+)',   'Relaxed highway and retro cruisers', 2),
+                  ('bike_class', 'adventure_tourer', 'ADV / Dual-Sport',   'Long-travel tourers built for all roads', 3),
+                  ('bike_class', 'naked_sport',      'Naked / Sport',      'Performance tarmac and twisty bikes', 4)
+              )
+              insert into public.preference_options (category_id, code, name, description, source, sort_order)
+              select c.id, o.opt_code, o.opt_name, o.opt_desc, 'system', o.sort_order
+              from opts o
+              join public.preference_categories c on c.code = o.cat_code
+              on conflict (category_id, code) do nothing;
+      rollback:
+        - sql:
+            sql: |
+              delete from public.preference_options where source = 'system';

@@ -1,0 +1,93 @@
+databaseChangeLog:
+  - changeSet:
+      id: 015-seed-sample-completed-rides
+      author: ridepulse
+      changes:
+        - sql:
+            sql: |
+              insert into public.riders (id, google_sub, username, display_name, bike_model, onboarding_completed)
+              values (
+                '00000000-0000-0000-0000-000000000001',
+                'system:t2w_archive',
+                't2w_archive',
+                'Tales on 2 Wheels Archive',
+                'Community Archive',
+                true
+              )
+              on conflict (username) do nothing;
+
+              with seed_rides(id, title, description, route_summary, ride_style, distance_km, start_time, start_lat, start_lng, end_lat, end_lng) as (
+                values
+                  ('10000000-0000-0000-0000-000000000001'::uuid, 'Kolli Hills — The 70 Bends', 'Iconic weekend twisties climbing 70 hairpin bends.', 'Bangalore -> Salem -> Kolli Hills', 'spirited', 500, '2025-11-15T00:00:00Z'::timestamptz, 12.9716, 77.5946, 11.2485, 78.3387),
+                  ('10000000-0000-0000-0000-000000000002'::uuid, 'Valparai & Anamalai Hills', 'Winding mountain roads through tea estates and Sholayar Dam.', 'Bangalore -> Pollachi -> Valparai', 'touring', 1000, '2025-10-18T00:00:00Z'::timestamptz, 12.9716, 77.5946, 10.3270, 76.9554),
+                  ('10000000-0000-0000-0000-000000000003'::uuid, 'Kodachadri Hills', 'Scenic Western Ghats twisties and hilltop stays above the clouds.', 'Bangalore -> Shimoga -> Kodachadri', 'touring', 800, '2025-09-20T00:00:00Z'::timestamptz, 12.9716, 77.5946, 13.8576, 74.8726),
+                  ('10000000-0000-0000-0000-000000000004'::uuid, 'Chikmagalur & Mullayanagiri', 'Classic coffee estate bends and peak climb.', 'Bangalore -> Hassan -> Chikmagalur', 'chill', 540, '2025-08-23T00:00:00Z'::timestamptz, 12.9716, 77.5946, 13.3161, 75.7720),
+                  ('10000000-0000-0000-0000-000000000005'::uuid, 'Sakleshpur — The Beginning', 'Misty Western Ghats slopes and green plantation roads.', 'Bangalore -> Hassan -> Sakleshpur', 'chill', 490, '2025-07-19T00:00:00Z'::timestamptz, 12.9716, 77.5946, 12.9442, 75.7866),
+                  ('10000000-0000-0000-0000-000000000006'::uuid, 'Agumbe Rainforest Run', 'Heavy rainforest hairpins through classic Western Ghats mist.', 'Bangalore -> Thirthahalli -> Agumbe', 'touring', 600, '2025-06-21T00:00:00Z'::timestamptz, 12.9716, 77.5946, 13.5029, 75.0906),
+                  ('10000000-0000-0000-0000-000000000007'::uuid, 'BR Hills — Jungle Tales', 'Winding forest highway towards Biligiriranga Hills.', 'Bangalore -> Mysore -> BR Hills', 'chill', 520, '2025-05-17T00:00:00Z'::timestamptz, 12.9716, 77.5946, 11.9950, 77.1436),
+                  ('10000000-0000-0000-0000-000000000008'::uuid, 'Bandipur Forest Trails', 'Jungle-adjacent southern reserve run.', 'Bangalore -> Gundlupet -> Bandipur', 'chill', 450, '2025-04-12T00:00:00Z'::timestamptz, 12.9716, 77.5946, 11.6664, 76.6291),
+                  ('10000000-0000-0000-0000-000000000009'::uuid, 'Coastal Karnataka Loop', 'Multi-day highway run down the western seaboard.', 'Bangalore -> Mangalore -> Karwar', 'touring', 1067, '2025-03-14T00:00:00Z'::timestamptz, 12.9716, 77.5946, 12.9141, 74.8560),
+                  ('10000000-0000-0000-0000-000000000010'::uuid, 'Gokarna Beach Run', 'Weekend ride to Konkan coastal roads and beaches.', 'Bangalore -> Hubli -> Gokarna', 'chill', 700, '2025-02-15T00:00:00Z'::timestamptz, 12.9716, 77.5946, 14.5479, 74.3188),
+                  ('10000000-0000-0000-0000-000000000011'::uuid, 'Himalayan Tales — Leh & Ladakh', 'High-altitude expedition across Himalayan mountain passes.', 'Manali -> Keylong -> Leh', 'touring', 3300, '2024-07-05T00:00:00Z'::timestamptz, 32.2396, 77.1887, 34.1526, 77.5771)
+              )
+              insert into public.rides (id, creator_id, title, description, route_summary, ride_style, distance_km, start_time, start_lat, start_lng, end_lat, end_lng, status)
+              select r.id, '00000000-0000-0000-0000-000000000001'::uuid, r.title, r.description, r.route_summary, r.ride_style, r.distance_km, r.start_time, r.start_lat, r.start_lng, r.end_lat, r.end_lng, 'completed'
+              from seed_rides r
+              on conflict (id) do nothing;
+
+              with tags(ride_id, opt_code) as (
+                values
+                  ('10000000-0000-0000-0000-000000000001'::uuid, 'ghats'),
+                  ('10000000-0000-0000-0000-000000000001'::uuid, 'hilly'),
+                  ('10000000-0000-0000-0000-000000000001'::uuid, 'medium_300_700'),
+                  ('10000000-0000-0000-0000-000000000001'::uuid, 'weekend'),
+                  ('10000000-0000-0000-0000-000000000002'::uuid, 'ghats'),
+                  ('10000000-0000-0000-0000-000000000002'::uuid, 'coffee_estates'),
+                  ('10000000-0000-0000-0000-000000000002'::uuid, 'long_700_1200'),
+                  ('10000000-0000-0000-0000-000000000002'::uuid, 'multi_day'),
+                  ('10000000-0000-0000-0000-000000000003'::uuid, 'ghats'),
+                  ('10000000-0000-0000-0000-000000000003'::uuid, 'hilly'),
+                  ('10000000-0000-0000-0000-000000000003'::uuid, 'long_700_1200'),
+                  ('10000000-0000-0000-0000-000000000003'::uuid, 'weekend'),
+                  ('10000000-0000-0000-0000-000000000004'::uuid, 'hilly'),
+                  ('10000000-0000-0000-0000-000000000004'::uuid, 'coffee_estates'),
+                  ('10000000-0000-0000-0000-000000000004'::uuid, 'medium_300_700'),
+                  ('10000000-0000-0000-0000-000000000004'::uuid, 'weekend'),
+                  ('10000000-0000-0000-0000-000000000005'::uuid, 'hilly'),
+                  ('10000000-0000-0000-0000-000000000005'::uuid, 'ghats'),
+                  ('10000000-0000-0000-0000-000000000005'::uuid, 'medium_300_700'),
+                  ('10000000-0000-0000-0000-000000000005'::uuid, 'weekend'),
+                  ('10000000-0000-0000-0000-000000000006'::uuid, 'ghats'),
+                  ('10000000-0000-0000-0000-000000000006'::uuid, 'forest_trails'),
+                  ('10000000-0000-0000-0000-000000000006'::uuid, 'seasonal_monsoon'),
+                  ('10000000-0000-0000-0000-000000000006'::uuid, 'medium_300_700'),
+                  ('10000000-0000-0000-0000-000000000007'::uuid, 'forest_trails'),
+                  ('10000000-0000-0000-0000-000000000007'::uuid, 'hilly'),
+                  ('10000000-0000-0000-0000-000000000007'::uuid, 'medium_300_700'),
+                  ('10000000-0000-0000-0000-000000000007'::uuid, 'weekend'),
+                  ('10000000-0000-0000-0000-000000000008'::uuid, 'forest_trails'),
+                  ('10000000-0000-0000-0000-000000000008'::uuid, 'medium_300_700'),
+                  ('10000000-0000-0000-0000-000000000008'::uuid, 'weekend'),
+                  ('10000000-0000-0000-0000-000000000009'::uuid, 'coastal'),
+                  ('10000000-0000-0000-0000-000000000009'::uuid, 'highway'),
+                  ('10000000-0000-0000-0000-000000000009'::uuid, 'long_700_1200'),
+                  ('10000000-0000-0000-0000-000000000009'::uuid, 'multi_day'),
+                  ('10000000-0000-0000-0000-000000000010'::uuid, 'coastal'),
+                  ('10000000-0000-0000-0000-000000000010'::uuid, 'highway'),
+                  ('10000000-0000-0000-0000-000000000010'::uuid, 'medium_300_700'),
+                  ('10000000-0000-0000-0000-000000000010'::uuid, 'weekend'),
+                  ('10000000-0000-0000-0000-000000000011'::uuid, 'high_altitude'),
+                  ('10000000-0000-0000-0000-000000000011'::uuid, 'hilly'),
+                  ('10000000-0000-0000-0000-000000000011'::uuid, 'expedition_1200_plus'),
+                  ('10000000-0000-0000-0000-000000000011'::uuid, 'multi_day')
+              )
+              insert into public.ride_preference_tags (ride_id, option_id)
+              select t.ride_id, po.id
+              from tags t
+              join public.preference_options po on po.code = t.opt_code
+              on conflict (ride_id, option_id) do nothing;
+      rollback:
+        - sql:
+            sql: |
+              delete from public.rides where id::text like '10000000-0000-0000-0000-%';
+              delete from public.riders where id = '00000000-0000-0000-0000-000000000001';
