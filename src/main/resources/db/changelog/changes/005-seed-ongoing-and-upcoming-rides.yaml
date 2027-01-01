@@ -1,0 +1,76 @@
+databaseChangeLog:
+  - changeSet:
+      id: 016-seed-ongoing-and-upcoming-rides
+      author: ridepulse
+      changes:
+        - sql:
+            sql: |
+              insert into public.riders (id, google_sub, username, display_name, bike_model, onboarding_completed)
+              values (
+                '00000000-0000-0000-0000-000000000001',
+                'system:t2w_archive',
+                't2w_archive',
+                'Tales on 2 Wheels Archive',
+                'Community Archive',
+                true
+              )
+              on conflict (username) do nothing;
+
+              with live_and_upcoming(id, title, description, route_summary, ride_style, distance_km, start_time, start_lat, start_lng, end_lat, end_lng, status) as (
+                values
+                  ('20000000-0000-0000-0000-000000000001'::uuid, '#038 Heritage Trail — Ajanta & Ellora', '8-day Deccan plateau heritage expedition rolling across historic forts, caves, and open highways.', 'Bangalore -> Bijapur -> Aurangabad', 'touring', 2500, '2026-12-28T00:30:00Z'::timestamptz, 12.9716, 77.5946, 19.8762, 75.3433, 'active'),
+                  ('20000000-0000-0000-0000-000000000002'::uuid, 'Western Ghats Ridge & Kudremukha Loop', 'Live pack rolling through misty ridge roads, tea estates, and sweeping ghat switchbacks.', 'Bangalore -> Kalasa -> Kudremukha', 'touring', 650, '2027-01-01T00:00:00Z'::timestamptz, 12.9716, 77.5946, 13.2226, 75.2510, 'active'),
+                  ('30000000-0000-0000-0000-000000000001'::uuid, '#039 Ride to Coast — Palolem & Goa', 'Annual multi-day coastal run hitting Konkan sea highways, palm-lined bends, and sunset beaches.', 'Bangalore -> Honnavar -> Palolem Beach', 'touring', 1100, '2027-01-23T00:00:00Z'::timestamptz, 12.9716, 77.5946, 15.0100, 74.0232, 'planned'),
+                  ('30000000-0000-0000-0000-000000000002'::uuid, 'Coorg & Mandalpatti Estate Weekend', 'Relaxed weekend escape winding through Kodagu coffee plantations and highland viewpoints.', 'Bangalore -> Madikeri -> Mandalpatti', 'chill', 560, '2027-02-06T00:30:00Z'::timestamptz, 12.9716, 77.5946, 12.4244, 75.7382, 'planned'),
+                  ('30000000-0000-0000-0000-000000000003'::uuid, 'Yercaud 20-Hairpin Sunrise Run', 'Dawn highway blast into 20 crisp hairpin climbs and lakefront breakfast in the Shevaroy Hills.', 'Bangalore -> Salem -> Yercaud', 'spirited', 460, '2027-01-17T00:00:00Z'::timestamptz, 12.9716, 77.5946, 11.7753, 78.2093, 'planned'),
+                  ('30000000-0000-0000-0000-000000000004'::uuid, 'Nandi & Lepakshi Heritage Breakfast Run', 'Beginner-friendly early morning tarmac run for riders tuning into pack formation riding.', 'Bangalore -> Devanahalli -> Lepakshi', 'chill', 260, '2027-01-10T00:15:00Z'::timestamptz, 12.9716, 77.5946, 13.8031, 77.6094, 'planned')
+              )
+              insert into public.rides (id, creator_id, title, description, route_summary, ride_style, distance_km, start_time, start_lat, start_lng, end_lat, end_lng, status)
+              select r.id, '00000000-0000-0000-0000-000000000001'::uuid, r.title, r.description, r.route_summary, r.ride_style, r.distance_km, r.start_time, r.start_lat, r.start_lng, r.end_lat, r.end_lng, r.status
+              from live_and_upcoming r
+              on conflict (id) do nothing;
+
+              with tags(ride_id, opt_code) as (
+                values
+                  ('20000000-0000-0000-0000-000000000001'::uuid, 'highway'),
+                  ('20000000-0000-0000-0000-000000000001'::uuid, 'expedition_1200_plus'),
+                  ('20000000-0000-0000-0000-000000000001'::uuid, 'multi_day'),
+                  ('20000000-0000-0000-0000-000000000001'::uuid, 'touring'),
+                  ('20000000-0000-0000-0000-000000000002'::uuid, 'ghats'),
+                  ('20000000-0000-0000-0000-000000000002'::uuid, 'hilly'),
+                  ('20000000-0000-0000-0000-000000000002'::uuid, 'coffee_estates'),
+                  ('20000000-0000-0000-0000-000000000002'::uuid, 'medium_300_700'),
+                  ('20000000-0000-0000-0000-000000000002'::uuid, 'weekend'),
+                  ('30000000-0000-0000-0000-000000000001'::uuid, 'coastal'),
+                  ('30000000-0000-0000-0000-000000000001'::uuid, 'highway'),
+                  ('30000000-0000-0000-0000-000000000001'::uuid, 'long_700_1200'),
+                  ('30000000-0000-0000-0000-000000000001'::uuid, 'multi_day'),
+                  ('30000000-0000-0000-0000-000000000001'::uuid, 'long_weekend'),
+                  ('30000000-0000-0000-0000-000000000002'::uuid, 'coffee_estates'),
+                  ('30000000-0000-0000-0000-000000000002'::uuid, 'hilly'),
+                  ('30000000-0000-0000-0000-000000000002'::uuid, 'medium_300_700'),
+                  ('30000000-0000-0000-0000-000000000002'::uuid, 'weekend'),
+                  ('30000000-0000-0000-0000-000000000002'::uuid, 'chill'),
+                  ('30000000-0000-0000-0000-000000000003'::uuid, 'ghats'),
+                  ('30000000-0000-0000-0000-000000000003'::uuid, 'hilly'),
+                  ('30000000-0000-0000-0000-000000000003'::uuid, 'medium_300_700'),
+                  ('30000000-0000-0000-0000-000000000003'::uuid, 'one_day'),
+                  ('30000000-0000-0000-0000-000000000003'::uuid, 'early_morning'),
+                  ('30000000-0000-0000-0000-000000000003'::uuid, 'spirited'),
+                  ('30000000-0000-0000-0000-000000000004'::uuid, 'highway'),
+                  ('30000000-0000-0000-0000-000000000004'::uuid, 'short_under_300'),
+                  ('30000000-0000-0000-0000-000000000004'::uuid, 'breakfast_ride'),
+                  ('30000000-0000-0000-0000-000000000004'::uuid, 'early_morning'),
+                  ('30000000-0000-0000-0000-000000000004'::uuid, 'beginner')
+              )
+              insert into public.ride_preference_tags (ride_id, option_id)
+              select t.ride_id, po.id
+              from tags t
+              join public.preference_options po on po.code = t.opt_code
+              on conflict (ride_id, option_id) do nothing;
+      rollback:
+        - sql:
+            sql: |
+              delete from public.rides
+              where id::text like '20000000-0000-0000-0000-%'
+                 or id::text like '30000000-0000-0000-0000-%';

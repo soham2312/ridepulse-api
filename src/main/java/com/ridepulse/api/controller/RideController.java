@@ -22,7 +22,7 @@ public class RideController {
 
     @GetMapping
     public ResponseEntity<List<RideSummaryDto>> listRides(
-            @RequestParam(required = false, defaultValue = "completed") String status,
+            @RequestParam(required = false, defaultValue = "all") String status,
             @RequestParam(required = false) String optionCode
     ) {
         return ResponseEntity.ok(repository.findRides(status, optionCode));

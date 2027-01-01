@@ -7,9 +7,15 @@ public final class ApiDtos {
 
     private ApiDtos() {}
 
-    public record GoogleAuthRequest(String idToken) {}
+    public record GoogleAuthRequest(String idToken, String accessToken) {}
 
     public record GoogleUserInfo(String sub, String name, String picture) {}
+
+    public record GooglePrefillDto(
+            String displayName,
+            String avatarUrl,
+            String suggestedUsername
+    ) {}
 
     public record RiderSummaryDto(
             UUID id,
@@ -17,13 +23,8 @@ public final class ApiDtos {
             String displayName,
             String avatarUrl,
             String bikeModel,
-            boolean onboardingCompleted
-    ) {}
-
-    public record AuthResponse(
-            String token,
-            boolean isNewRider,
-            RiderSummaryDto rider
+            boolean onboardingCompleted,
+            String createdAt
     ) {}
 
     public record PreferenceOptionDto(
@@ -61,12 +62,43 @@ public final class ApiDtos {
             String avatarUrl,
             String bikeModel,
             boolean onboardingCompleted,
+            String createdAt,
             List<RiderPreferenceDto> preferences
+    ) {}
+
+    public record GoogleAuthResponse(
+            String status,
+            String token,
+            RiderProfileResponse rider,
+            String onboardingToken,
+            GooglePrefillDto prefill
+    ) {}
+
+    public record CompleteSignupRequest(
+            String onboardingToken,
+            String username,
+            String displayName,
+            String avatarUrl,
+            String bikeModel,
+            List<UUID> optionIds
+    ) {}
+
+    public record AuthSessionResponse(
+            String token,
+            RiderProfileResponse rider
+    ) {}
+
+    public record UsernameAvailabilityResponse(
+            String username,
+            boolean valid,
+            boolean available,
+            String message
     ) {}
 
     public record UpdateRiderRequest(
             String username,
             String displayName,
+            String avatarUrl,
             String bikeModel
     ) {}
 
