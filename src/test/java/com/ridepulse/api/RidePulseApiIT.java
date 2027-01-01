@@ -342,7 +342,7 @@ class RidePulseApiIT {
 
         // 3. Save updated Ride DNA preferences including the new custom option
         List<Long> nextIds = List.of(initialOptionIds.get(0), customOptId);
-        ResponseEntity<List<RideSummaryDto>> prefsRes = restTemplate.exchange(
+        ResponseEntity<List<RiderPreferenceDto>> prefsRes = restTemplate.exchange(
                 "/api/riders/me/preferences",
                 HttpMethod.PUT,
                 new HttpEntity<>(new UpdatePreferencesRequest(nextIds), headers),
