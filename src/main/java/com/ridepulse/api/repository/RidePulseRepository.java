@@ -1,16 +1,21 @@
 package com.ridepulse.api.repository;
 
-import com.ridepulse.api.dto.ApiDtos.GoogleUserInfo;
 import com.ridepulse.api.dto.ApiDtos.PreferenceCategoryDto;
 import com.ridepulse.api.dto.ApiDtos.PreferenceOptionDto;
 import com.ridepulse.api.dto.ApiDtos.RideSummaryDto;
 import com.ridepulse.api.dto.ApiDtos.RiderPreferenceDto;
+import com.ridepulse.api.dto.ApiDtos.RiderProfileResponse;
 import com.ridepulse.api.dto.ApiDtos.RiderSummaryDto;
 import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -18,10 +23,23 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Optional;
-import java.util.UUID;
 
 @Repository
 public class RidePulseRepository {
+
+    private static final RowMapper<RiderSummaryDto> RIDER_ROW_MAPPER = (rs, rowNum) -> {
+        Timestamp createdTs = rs.getTimestamp("created_at");
+        String createdIso = createdTs != null ? createdTs.toInstant().toString() : Instant.now().toString();
+        return new RiderSummaryDto(
+                rs.getLong("id"),
+                rs.getString("username"),
+                rs.getString("display_name"),
+                rs.getString("avatar_url"),
+                rs.getString("bike_model"),
+                rs.getBoolean("onboarding_completed"),
+                createdIso
+        );
+    };
 
     private final JdbcTemplate jdbcTemplate;
 
@@ -29,82 +47,133 @@ public class RidePulseRepository {
         this.jdbcTemplate = jdbcTemplate;
     }
 
-    public record UpsertRiderResult(RiderSummaryDto rider, boolean isNew) {}
-
-    @Transactional
-    public UpsertRiderResult findOrCreateByGoogleSub(GoogleUserInfo user) {
-        Optional<RiderSummaryDto> existing = jdbcTemplate.query(
+    public Optional<RiderSummaryDto> findRiderByGoogleSub(String googleSub) {
+        return jdbcTemplate.query(
                 """
-                select id, username, display_name, avatar_url, bike_model, onboarding_completed
+                select id, username, display_name, avatar_url, bike_model, onboarding_completed, created_at
                 from public.riders
                 where google_sub = ?
                 """,
-                (rs, rowNum) -> new RiderSummaryDto(
-                        rs.getObject("id", UUID.class),
-                        rs.getString("username"),
-                        rs.getString("display_name"),
-                        rs.getString("avatar_url"),
-                        rs.getString("bike_model"),
-                        rs.getBoolean("onboarding_completed")
-                ),
-                user.sub()
+                RIDER_ROW_MAPPER,
+                googleSub
         ).stream().findFirst();
-
-        if (existing.isPresent()) {
-            return new UpsertRiderResult(existing.get(), false);
-        }
-
-        UUID newId = UUID.randomUUID();
-        String generatedUsername = "rider_" + newId.toString().substring(0, 8);
-        jdbcTemplate.update(
-                """
-                insert into public.riders (id, google_sub, username, display_name, avatar_url, onboarding_completed)
-                values (?, ?, ?, ?, ?, false)
-                """,
-                newId, user.sub(), generatedUsername, user.name(), user.picture()
-        );
-
-        return new UpsertRiderResult(
-                new RiderSummaryDto(newId, generatedUsername, user.name(), user.picture(), null, false),
-                true
-        );
     }
 
-    public Optional<RiderSummaryDto> findRiderById(UUID riderId) {
+    public Optional<RiderSummaryDto> findRiderById(Long riderId) {
         return jdbcTemplate.query(
                 """
-                select id, username, display_name, avatar_url, bike_model, onboarding_completed
+                select id, username, display_name, avatar_url, bike_model, onboarding_completed, created_at
                 from public.riders
                 where id = ?
                 """,
-                (rs, rowNum) -> new RiderSummaryDto(
-                        rs.getObject("id", UUID.class),
-                        rs.getString("username"),
-                        rs.getString("display_name"),
-                        rs.getString("avatar_url"),
-                        rs.getString("bike_model"),
-                        rs.getBoolean("onboarding_completed")
-                ),
+                RIDER_ROW_MAPPER,
                 riderId
         ).stream().findFirst();
     }
 
-    public boolean isUsernameTakenByOther(String username, UUID riderId) {
+    public RiderProfileResponse getRiderProfile(Long riderId) {
+        RiderSummaryDto rider = findRiderById(riderId)
+                .orElseThrow(() -> new NoSuchElementException("Rider not found"));
+        List<RiderPreferenceDto> prefs = findRiderPreferences(riderId);
+        return toProfileResponse(rider, prefs);
+    }
+
+    public boolean isUsernameTaken(String username) {
         Integer count = jdbcTemplate.queryForObject(
-                "select count(*) from public.riders where lower(username) = lower(?) and id <> ?",
-                Integer.class, username, riderId
+                "select count(*) from public.riders where lower(username) = lower(?)",
+                Integer.class,
+                username
         );
         return count != null && count > 0;
     }
 
-    public RiderSummaryDto updateRider(UUID riderId, String username, String displayName, String bikeModel) {
+    public boolean isUsernameTakenByOther(String username, Long riderId) {
+        Integer count = jdbcTemplate.queryForObject(
+                "select count(*) from public.riders where lower(username) = lower(?) and id <> ?",
+                Integer.class,
+                username,
+                riderId
+        );
+        return count != null && count > 0;
+    }
+
+    @Transactional
+    public RiderProfileResponse createOrCompleteRiderAccount(
+            String googleSub,
+            String username,
+            String displayName,
+            String avatarUrl,
+            String bikeModel,
+            List<Long> optionIds
+    ) {
+        List<Long> uniqueIds = optionIds == null ? List.of() : optionIds.stream().distinct().toList();
+        if (uniqueIds.isEmpty()) {
+            throw new IllegalArgumentException("Please select at least one riding preference");
+        }
+        validateActiveOptionIds(uniqueIds);
+
+        Optional<RiderSummaryDto> existing = findRiderByGoogleSub(googleSub);
+        Long riderId;
+
+        if (existing.isPresent()) {
+            riderId = existing.get().id();
+            if (isUsernameTakenByOther(username, riderId)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Username is already taken");
+            }
+            jdbcTemplate.update(
+                    """
+                    update public.riders
+                    set username = ?, display_name = ?, avatar_url = ?, bike_model = ?,
+                        onboarding_completed = true, updated_at = now()
+                    where id = ?
+                    """,
+                    username, displayName, avatarUrl, bikeModel, riderId
+            );
+        } else {
+            if (isUsernameTaken(username)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Username is already taken");
+            }
+            riderId = jdbcTemplate.queryForObject(
+                    """
+                    insert into public.riders (
+                        google_sub, username, display_name, avatar_url, bike_model, onboarding_completed
+                    )
+                    values (?, ?, ?, ?, ?, true)
+                    returning id
+                    """,
+                    Long.class,
+                    googleSub, username, displayName, avatarUrl, bikeModel
+            );
+            if (riderId == null) {
+                throw new IllegalStateException("Failed to generate rider ID");
+            }
+        }
+
+        jdbcTemplate.update("delete from public.rider_preferences where rider_id = ?", riderId);
+        for (Long optionId : uniqueIds) {
+            jdbcTemplate.update(
+                    "insert into public.rider_preferences (rider_id, option_id) values (?, ?)",
+                    riderId, optionId
+            );
+        }
+
+        return getRiderProfile(riderId);
+    }
+
+    public RiderSummaryDto updateRider(
+            Long riderId,
+            String username,
+            String displayName,
+            String avatarUrl,
+            String bikeModel
+    ) {
         int updated = jdbcTemplate.update(
                 """
                 update public.riders
-                set username = ?, display_name = ?, bike_model = ?, updated_at = now()
+                set username = ?, display_name = ?, avatar_url = ?, bike_model = ?, updated_at = now()
                 where id = ?
                 """,
-                username, displayName, bikeModel, riderId
+                username, displayName, avatarUrl, bikeModel, riderId
         );
         if (updated == 0) {
             throw new NoSuchElementException("Rider not found");
@@ -113,7 +182,7 @@ public class RidePulseRepository {
     }
 
     public List<PreferenceCategoryDto> findPreferenceCatalog() {
-        Map<UUID, PreferenceCategoryDto> categories = new LinkedHashMap<>();
+        Map<Long, PreferenceCategoryDto> categories = new LinkedHashMap<>();
 
         jdbcTemplate.query(
                 """
@@ -123,7 +192,7 @@ public class RidePulseRepository {
                 order by sort_order, name
                 """,
                 rs -> {
-                    UUID id = rs.getObject("id", UUID.class);
+                    Long id = rs.getLong("id");
                     categories.put(id, new PreferenceCategoryDto(
                             id,
                             rs.getString("code"),
@@ -143,11 +212,11 @@ public class RidePulseRepository {
                 order by sort_order, name
                 """,
                 rs -> {
-                    UUID catId = rs.getObject("category_id", UUID.class);
+                    Long catId = rs.getLong("category_id");
                     PreferenceCategoryDto cat = categories.get(catId);
                     if (cat != null) {
                         cat.options().add(new PreferenceOptionDto(
-                                rs.getObject("id", UUID.class),
+                                rs.getLong("id"),
                                 rs.getString("code"),
                                 rs.getString("name"),
                                 rs.getString("description"),
@@ -161,7 +230,7 @@ public class RidePulseRepository {
         return new ArrayList<>(categories.values());
     }
 
-    public List<RiderPreferenceDto> findRiderPreferences(UUID riderId) {
+    public List<RiderPreferenceDto> findRiderPreferences(Long riderId) {
         return jdbcTemplate.query(
                 """
                 select c.code as category_code,
@@ -180,7 +249,7 @@ public class RidePulseRepository {
                 (rs, rowNum) -> new RiderPreferenceDto(
                         rs.getString("category_code"),
                         rs.getString("category_name"),
-                        rs.getObject("option_id", UUID.class),
+                        rs.getLong("option_id"),
                         rs.getString("option_code"),
                         rs.getString("option_name")
                 ),
@@ -189,23 +258,12 @@ public class RidePulseRepository {
     }
 
     @Transactional
-    public List<RiderPreferenceDto> replaceRiderPreferences(UUID riderId, List<UUID> optionIds) {
-        List<UUID> uniqueIds = optionIds == null ? List.of() : optionIds.stream().distinct().toList();
-
-        if (!uniqueIds.isEmpty()) {
-            String placeholders = String.join(",", uniqueIds.stream().map(id -> "?").toList());
-            Integer validCount = jdbcTemplate.queryForObject(
-                    "select count(*) from public.preference_options where is_active = true and id in (" + placeholders + ")",
-                    Integer.class,
-                    uniqueIds.toArray()
-            );
-            if (validCount == null || validCount != uniqueIds.size()) {
-                throw new IllegalArgumentException("One or more preference optionIds are invalid or inactive");
-            }
-        }
+    public List<RiderPreferenceDto> replaceRiderPreferences(Long riderId, List<Long> optionIds) {
+        List<Long> uniqueIds = optionIds == null ? List.of() : optionIds.stream().distinct().toList();
+        validateActiveOptionIds(uniqueIds);
 
         jdbcTemplate.update("delete from public.rider_preferences where rider_id = ?", riderId);
-        for (UUID optionId : uniqueIds) {
+        for (Long optionId : uniqueIds) {
             jdbcTemplate.update(
                     "insert into public.rider_preferences (rider_id, option_id) values (?, ?)",
                     riderId, optionId
@@ -225,12 +283,12 @@ public class RidePulseRepository {
     public record CreateOptionResult(PreferenceOptionDto option, boolean created) {}
 
     @Transactional
-    public CreateOptionResult createOrGetOption(String categoryCode, String name, String description, UUID riderId) {
-        UUID categoryId;
+    public CreateOptionResult createOrGetOption(String categoryCode, String name, String description, Long riderId) {
+        Long categoryId;
         try {
             categoryId = jdbcTemplate.queryForObject(
                     "select id from public.preference_categories where code = ? and is_active = true",
-                    UUID.class, categoryCode
+                    Long.class, categoryCode
             );
         } catch (EmptyResultDataAccessException ex) {
             throw new NoSuchElementException("Preference category not found: " + categoryCode);
@@ -248,7 +306,7 @@ public class RidePulseRepository {
                 where category_id = ? and code = ?
                 """,
                 (rs, rowNum) -> new PreferenceOptionDto(
-                        rs.getObject("id", UUID.class),
+                        rs.getLong("id"),
                         rs.getString("code"),
                         rs.getString("name"),
                         rs.getString("description"),
@@ -262,14 +320,18 @@ public class RidePulseRepository {
             return new CreateOptionResult(existing.get(), false);
         }
 
-        UUID newId = UUID.randomUUID();
-        jdbcTemplate.update(
+        Long newId = jdbcTemplate.queryForObject(
                 """
-                insert into public.preference_options (id, category_id, code, name, description, source, created_by_rider_id, sort_order)
-                values (?, ?, ?, ?, ?, 'user', ?, 99)
+                insert into public.preference_options (category_id, code, name, description, source, created_by_rider_id, sort_order)
+                values (?, ?, ?, ?, 'user', ?, 99)
+                returning id
                 """,
-                newId, categoryId, code, name.trim(), description, riderId
+                Long.class,
+                categoryId, code, name.trim(), description, riderId
         );
+        if (newId == null) {
+            throw new IllegalStateException("Failed to generate preference option ID");
+        }
 
         return new CreateOptionResult(
                 new PreferenceOptionDto(newId, code, name.trim(), description, "user", 99),
@@ -278,15 +340,23 @@ public class RidePulseRepository {
     }
 
     public List<RideSummaryDto> findRides(String status, String optionCode) {
-        String normalizedStatus = (status == null || status.isBlank()) ? "completed" : status.trim().toLowerCase(Locale.ROOT);
+        String normalizedStatus = (status == null || status.isBlank())
+                ? "all"
+                : status.trim().toLowerCase(Locale.ROOT);
+
         List<Object> params = new ArrayList<>();
         StringBuilder sql = new StringBuilder("""
                 select r.id, r.title, r.description, r.route_summary, r.ride_style,
                        r.distance_km, r.status, r.start_time
                 from public.rides r
-                where r.status = ?
                 """);
-        params.add(normalizedStatus);
+
+        if ("all".equals(normalizedStatus)) {
+            sql.append(" where r.status in ('active', 'planned', 'completed') ");
+        } else {
+            sql.append(" where r.status = ? ");
+            params.add(normalizedStatus);
+        }
 
         if (optionCode != null && !optionCode.isBlank()) {
             sql.append("""
@@ -300,12 +370,22 @@ public class RidePulseRepository {
             params.add(optionCode.trim().toLowerCase(Locale.ROOT));
         }
 
-        sql.append(" order by r.start_time desc limit 50");
+        sql.append("""
+                order by
+                  case r.status
+                    when 'active' then 1
+                    when 'planned' then 2
+                    else 3
+                  end,
+                  case when r.status = 'planned' then r.start_time end asc,
+                  r.start_time desc
+                limit 100
+                """);
 
         List<RideSummaryDto> base = jdbcTemplate.query(
                 sql.toString(),
                 (rs, rowNum) -> new RideSummaryDto(
-                        rs.getObject("id", UUID.class),
+                        rs.getLong("id"),
                         rs.getString("title"),
                         rs.getString("description"),
                         rs.getString("route_summary"),
@@ -322,7 +402,7 @@ public class RidePulseRepository {
             return base;
         }
 
-        Map<UUID, List<String>> tagMap = new LinkedHashMap<>();
+        Map<Long, List<String>> tagMap = new LinkedHashMap<>();
         String placeholders = String.join(",", base.stream().map(r -> "?").toList());
         jdbcTemplate.query(
                 """
@@ -331,7 +411,7 @@ public class RidePulseRepository {
                 join public.preference_options po on po.id = rt.option_id
                 where rt.ride_id in (""" + placeholders + ") order by po.code",
                 rs -> {
-                    UUID rideId = rs.getObject("ride_id", UUID.class);
+                    Long rideId = rs.getLong("ride_id");
                     tagMap.computeIfAbsent(rideId, k -> new ArrayList<>()).add(rs.getString("code"));
                 },
                 base.stream().map(RideSummaryDto::id).toArray()
@@ -343,6 +423,34 @@ public class RidePulseRepository {
                         r.distanceKm(), r.status(), r.startTime(), tagMap.getOrDefault(r.id(), List.of())
                 ))
                 .toList();
+    }
+
+    public static RiderProfileResponse toProfileResponse(RiderSummaryDto rider, List<RiderPreferenceDto> prefs) {
+        return new RiderProfileResponse(
+                rider.id(),
+                rider.username(),
+                rider.displayName(),
+                rider.avatarUrl(),
+                rider.bikeModel(),
+                rider.onboardingCompleted(),
+                rider.createdAt(),
+                prefs
+        );
+    }
+
+    private void validateActiveOptionIds(List<Long> uniqueIds) {
+        if (uniqueIds.isEmpty()) {
+            return;
+        }
+        String placeholders = String.join(",", uniqueIds.stream().map(id -> "?").toList());
+        Integer validCount = jdbcTemplate.queryForObject(
+                "select count(*) from public.preference_options where is_active = true and id in (" + placeholders + ")",
+                Integer.class,
+                uniqueIds.toArray()
+        );
+        if (validCount == null || validCount != uniqueIds.size()) {
+            throw new IllegalArgumentException("One or more preference optionIds are invalid or inactive");
+        }
     }
 
     private String slugify(String input) {

@@ -7,3 +7,5 @@ databaseChangeLog:
       file: db/changelog/changes/003-seed-preferences.yaml
   - include:
       file: db/changelog/changes/004-seed-sample-rides.yaml
+  - include:
+      file: db/changelog/changes/005-migrate-all-tables-to-bigint-identity.yaml

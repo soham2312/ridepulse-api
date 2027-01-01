@@ -11,7 +11,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.List;
-import java.util.UUID;
 
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -31,23 +30,23 @@ class PreferenceControllerTest {
     private AuthResolver authResolver;
 
     @Test
-    void getCatalogReturnsTwoLevelCategoriesAndOptions() throws Exception {
-        UUID catId = UUID.randomUUID();
-        UUID optId = UUID.randomUUID();
+    void getCatalogReturnsTwoLevelCategoriesAndOptionsWithNumericIds() throws Exception {
         when(repository.findPreferenceCatalog()).thenReturn(List.of(
                 new PreferenceCategoryDto(
-                        catId,
+                        1L,
                         "terrain",
                         "Terrain & Road Type",
                         "Roads you enjoy",
                         1,
-                        List.of(new PreferenceOptionDto(optId, "ghats", "Ghats & Hairpins", "Twisty climbs", "system", 2))
+                        List.of(new PreferenceOptionDto(101L, "ghats", "Ghats & Hairpins", "Twisty climbs", "system", 2))
                 )
         ));
 
         mockMvc.perform(get("/api/preferences"))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.categories[0].id").value(1))
                 .andExpect(jsonPath("$.categories[0].code").value("terrain"))
+                .andExpect(jsonPath("$.categories[0].options[0].id").value(101))
                 .andExpect(jsonPath("$.categories[0].options[0].code").value("ghats"));
     }
 }

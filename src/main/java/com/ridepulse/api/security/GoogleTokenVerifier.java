@@ -25,22 +25,85 @@ public class GoogleTokenVerifier {
             @Value("${app.auth.google-client-id:}") String googleClientId,
             ObjectMapper objectMapper
     ) {
-        this.googleClientId = googleClientId == null ? "" : googleClientId.trim();
+        this.googleClientId = sanitizeClientId(googleClientId);
         this.objectMapper = objectMapper;
         this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5))
+                .connectTimeout(Duration.ofSeconds(6))
                 .build();
     }
 
-    public GoogleUserInfo verify(String idToken) {
-        if (idToken == null || idToken.isBlank()) {
-            throw new IllegalArgumentException("idToken is required");
+    public GoogleUserInfo verify(String idToken, String accessToken) {
+        if (accessToken != null && !accessToken.isBlank()) {
+            return verifyAccessToken(accessToken.trim());
         }
+        if (idToken != null && !idToken.isBlank()) {
+            return verifyIdToken(idToken.trim());
+        }
+        throw new IllegalArgumentException("Either Google accessToken or idToken is required");
+    }
+
+    public GoogleUserInfo verify(String idToken) {
+        return verify(idToken, null);
+    }
+
+    private GoogleUserInfo verifyAccessToken(String accessToken) {
+        try {
+            String encoded = URLEncoder.encode(accessToken, StandardCharsets.UTF_8);
+            HttpRequest tokenInfoReq = HttpRequest.newBuilder()
+                    .uri(URI.create("https://oauth2.googleapis.com/tokeninfo?access_token=" + encoded))
+                    .timeout(Duration.ofSeconds(6))
+                    .GET()
+                    .build();
+
+            HttpResponse<String> tokenInfoRes = httpClient.send(tokenInfoReq, HttpResponse.BodyHandlers.ofString());
+            if (tokenInfoRes.statusCode() != 200) {
+                throw new UnauthorizedException("Invalid or expired Google access token");
+            }
+
+            JsonNode tokenInfo = objectMapper.readTree(tokenInfoRes.body());
+            String aud = tokenInfo.path("aud").asText("");
+            String azp = tokenInfo.path("azp").asText("");
+            if (!googleClientId.isEmpty() && !googleClientId.equals(aud) && !googleClientId.equals(azp)) {
+                throw new UnauthorizedException("Google OAuth client ID mismatch (check GOOGLE_CLIENT_ID on backend)");
+            }
+
+            HttpRequest userInfoReq = HttpRequest.newBuilder()
+                    .uri(URI.create("https://www.googleapis.com/oauth2/v3/userinfo"))
+                    .header("Authorization", "Bearer " + accessToken)
+                    .timeout(Duration.ofSeconds(6))
+                    .GET()
+                    .build();
+
+            HttpResponse<String> userInfoRes = httpClient.send(userInfoReq, HttpResponse.BodyHandlers.ofString());
+            if (userInfoRes.statusCode() != 200) {
+                throw new UnauthorizedException("Failed to fetch Google user profile");
+            }
+
+            JsonNode profile = objectMapper.readTree(userInfoRes.body());
+            String sub = profile.path("sub").asText("");
+            if (sub.isBlank()) {
+                sub = tokenInfo.path("sub").asText("");
+            }
+            if (sub.isBlank()) {
+                throw new UnauthorizedException("Google profile missing subject identifier");
+            }
+
+            String name = profile.path("name").asText(null);
+            String picture = profile.path("picture").asText(null);
+            return new GoogleUserInfo(sub, name, picture);
+        } catch (UnauthorizedException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new UnauthorizedException("Could not verify Google access token");
+        }
+    }
+
+    private GoogleUserInfo verifyIdToken(String idToken) {
         try {
             String encoded = URLEncoder.encode(idToken, StandardCharsets.UTF_8);
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create("https://oauth2.googleapis.com/tokeninfo?id_token=" + encoded))
-                    .timeout(Duration.ofSeconds(5))
+                    .timeout(Duration.ofSeconds(6))
                     .GET()
                     .build();
 
@@ -52,7 +115,7 @@ public class GoogleTokenVerifier {
             JsonNode body = objectMapper.readTree(response.body());
             String aud = body.path("aud").asText("");
             if (!googleClientId.isEmpty() && !googleClientId.equals(aud)) {
-                throw new UnauthorizedException("Google ID token audience mismatch");
+                throw new UnauthorizedException("Google ID token audience mismatch (check GOOGLE_CLIENT_ID on backend)");
             }
 
             String sub = body.path("sub").asText("");
@@ -68,5 +131,18 @@ public class GoogleTokenVerifier {
         } catch (Exception ex) {
             throw new UnauthorizedException("Could not verify Google ID token");
         }
+    }
+
+    static String sanitizeClientId(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String cleaned = raw.trim();
+        if (cleaned.startsWith("NEXT_PUBLIC_GOOGLE_CLIENT_ID=")) {
+            cleaned = cleaned.substring("NEXT_PUBLIC_GOOGLE_CLIENT_ID=".length()).trim();
+        } else if (cleaned.startsWith("GOOGLE_CLIENT_ID=")) {
+            cleaned = cleaned.substring("GOOGLE_CLIENT_ID=".length()).trim();
+        }
+        return cleaned.replaceAll("^[\"']+|[\"']+$", "").trim();
     }
 }

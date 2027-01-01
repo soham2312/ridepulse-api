@@ -1,33 +1,33 @@
 package com.ridepulse.api.dto;
 
 import java.util.List;
-import java.util.UUID;
 
 public final class ApiDtos {
 
     private ApiDtos() {}
 
-    public record GoogleAuthRequest(String idToken) {}
+    public record GoogleAuthRequest(String idToken, String accessToken) {}
 
     public record GoogleUserInfo(String sub, String name, String picture) {}
 
+    public record GooglePrefillDto(
+            String displayName,
+            String avatarUrl,
+            String suggestedUsername
+    ) {}
+
     public record RiderSummaryDto(
-            UUID id,
+            Long id,
             String username,
             String displayName,
             String avatarUrl,
             String bikeModel,
-            boolean onboardingCompleted
-    ) {}
-
-    public record AuthResponse(
-            String token,
-            boolean isNewRider,
-            RiderSummaryDto rider
+            boolean onboardingCompleted,
+            String createdAt
     ) {}
 
     public record PreferenceOptionDto(
-            UUID id,
+            Long id,
             String code,
             String name,
             String description,
@@ -36,7 +36,7 @@ public final class ApiDtos {
     ) {}
 
     public record PreferenceCategoryDto(
-            UUID id,
+            Long id,
             String code,
             String name,
             String description,
@@ -49,33 +49,64 @@ public final class ApiDtos {
     public record RiderPreferenceDto(
             String categoryCode,
             String categoryName,
-            UUID optionId,
+            Long optionId,
             String optionCode,
             String optionName
     ) {}
 
     public record RiderProfileResponse(
-            UUID id,
+            Long id,
             String username,
             String displayName,
             String avatarUrl,
             String bikeModel,
             boolean onboardingCompleted,
+            String createdAt,
             List<RiderPreferenceDto> preferences
+    ) {}
+
+    public record GoogleAuthResponse(
+            String status,
+            String token,
+            RiderProfileResponse rider,
+            String onboardingToken,
+            GooglePrefillDto prefill
+    ) {}
+
+    public record CompleteSignupRequest(
+            String onboardingToken,
+            String username,
+            String displayName,
+            String avatarUrl,
+            String bikeModel,
+            List<Long> optionIds
+    ) {}
+
+    public record AuthSessionResponse(
+            String token,
+            RiderProfileResponse rider
+    ) {}
+
+    public record UsernameAvailabilityResponse(
+            String username,
+            boolean valid,
+            boolean available,
+            String message
     ) {}
 
     public record UpdateRiderRequest(
             String username,
             String displayName,
+            String avatarUrl,
             String bikeModel
     ) {}
 
-    public record UpdatePreferencesRequest(List<UUID> optionIds) {}
+    public record UpdatePreferencesRequest(List<Long> optionIds) {}
 
     public record CreateOptionRequest(String name, String description) {}
 
     public record RideSummaryDto(
-            UUID id,
+            Long id,
             String title,
             String description,
             String routeSummary,
