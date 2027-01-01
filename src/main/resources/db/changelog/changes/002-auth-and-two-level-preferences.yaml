@@ -1,0 +1,136 @@
+databaseChangeLog:
+  - changeSet:
+      id: 008-update-riders-for-google-auth
+      author: ridepulse
+      changes:
+        - sql:
+            sql: |
+              alter table public.riders
+                  drop constraint if exists riders_id_fkey;
+
+              alter table public.riders
+                  alter column id set default gen_random_uuid();
+
+              drop index if exists public.idx_riders_preferences;
+
+              alter table public.riders
+                  drop column if exists ride_preferences;
+
+              alter table public.riders
+                  add column if not exists google_sub text,
+                  add column if not exists display_name text,
+                  add column if not exists onboarding_completed boolean not null default false,
+                  add column if not exists updated_at timestamptz not null default now();
+
+              create unique index if not exists idx_riders_google_sub
+                  on public.riders (google_sub)
+                  where google_sub is not null;
+
+              create unique index if not exists idx_riders_username_lower
+                  on public.riders (lower(username));
+      rollback:
+        - sql:
+            sql: |
+              drop index if exists public.idx_riders_username_lower;
+              drop index if exists public.idx_riders_google_sub;
+              alter table public.riders
+                  drop column if exists updated_at,
+                  drop column if exists onboarding_completed,
+                  drop column if exists display_name,
+                  drop column if exists google_sub,
+                  add column if not exists ride_preferences text[] default '{}';
+
+  - changeSet:
+      id: 009-create-preference-categories
+      author: ridepulse
+      changes:
+        - sql:
+            sql: |
+              create table if not exists public.preference_categories (
+                  id uuid primary key default gen_random_uuid(),
+                  code text unique not null,
+                  name text not null,
+                  description text,
+                  sort_order integer not null default 0,
+                  is_active boolean not null default true
+              );
+
+              create index if not exists idx_pref_categories_active_sort
+                  on public.preference_categories (is_active, sort_order);
+      rollback:
+        - sql:
+            sql: |
+              drop table if exists public.preference_categories;
+
+  - changeSet:
+      id: 010-create-preference-options
+      author: ridepulse
+      changes:
+        - sql:
+            sql: |
+              create table if not exists public.preference_options (
+                  id uuid primary key default gen_random_uuid(),
+                  category_id uuid not null references public.preference_categories(id) on delete cascade,
+                  code text not null,
+                  name text not null,
+                  description text,
+                  source text not null default 'system' check (source in ('system', 'user')),
+                  created_by_rider_id uuid references public.riders(id) on delete set null,
+                  sort_order integer not null default 0,
+                  is_active boolean not null default true,
+                  unique (category_id, code)
+              );
+
+              create index if not exists idx_pref_options_cat_active_sort
+                  on public.preference_options (category_id, is_active, sort_order);
+      rollback:
+        - sql:
+            sql: |
+              drop table if exists public.preference_options;
+
+  - changeSet:
+      id: 011-create-rider-preferences
+      author: ridepulse
+      changes:
+        - sql:
+            sql: |
+              -- Normalized direct mapping: riders -> preference_options (no redundant category_id)
+              create table if not exists public.rider_preferences (
+                  rider_id uuid not null references public.riders(id) on delete cascade,
+                  option_id uuid not null references public.preference_options(id) on delete cascade,
+                  created_at timestamptz not null default now(),
+                  primary key (rider_id, option_id)
+              );
+
+              create index if not exists idx_rider_pref_option_rider
+                  on public.rider_preferences (option_id, rider_id);
+      rollback:
+        - sql:
+            sql: |
+              drop table if exists public.rider_preferences;
+
+  - changeSet:
+      id: 012-create-ride-preference-tags
+      author: ridepulse
+      changes:
+        - sql:
+            sql: |
+              alter table public.rides
+                  add column if not exists distance_km integer,
+                  add column if not exists route_summary text;
+
+              create table if not exists public.ride_preference_tags (
+                  ride_id uuid not null references public.rides(id) on delete cascade,
+                  option_id uuid not null references public.preference_options(id) on delete cascade,
+                  primary key (ride_id, option_id)
+              );
+
+              create index if not exists idx_ride_pref_option_ride
+                  on public.ride_preference_tags (option_id, ride_id);
+      rollback:
+        - sql:
+            sql: |
+              drop table if exists public.ride_preference_tags;
+              alter table public.rides
+                  drop column if exists route_summary,
+                  drop column if exists distance_km;
