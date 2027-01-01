@@ -19,12 +19,12 @@ Spring Boot 3 (Java 21) backend for **RidePulse**, connected to **Supabase Postg
 
 All Supabase schema changes are managed as versioned Liquibase changesets:
 
-* **Master changelog:** `src/main/resources/db/changelog/db.changelog-master.yaml`
+* **Master changelog:** `src/main/resources/db/changelog/master.yaml`
 * **Changesets:** `src/main/resources/db/changelog/changes/`
 
 To add a new change:
 1. Create a new file (e.g. `src/main/resources/db/changelog/changes/002-add-ride-notes.yaml`) with `changeSet` entries (including `rollback`).
-2. Register it in `src/main/resources/db/changelog/db.changelog-master.yaml`:
+2. Register it in `src/main/resources/db/changelog/master.yaml`:
    ```yaml
    databaseChangeLog:
      - include:
