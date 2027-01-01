@@ -4,8 +4,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ridepulse.api.dto.ApiDtos.GoogleUserInfo;
 import org.junit.jupiter.api.Test;
 
-import java.util.UUID;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -19,7 +17,7 @@ class JwtServiceTest {
 
     @Test
     void roundTripValidAccessTokenReturnsRiderId() {
-        UUID riderId = UUID.randomUUID();
+        Long riderId = 42L;
         String token = jwtService.createToken(riderId, "soham_rides");
         assertEquals(riderId, jwtService.verifyAndExtractRiderId(token));
     }
@@ -39,8 +37,7 @@ class JwtServiceTest {
 
     @Test
     void tamperedTokenIsRejected() {
-        UUID riderId = UUID.randomUUID();
-        String token = jwtService.createToken(riderId, "soham_rides");
+        String token = jwtService.createToken(7L, "soham_rides");
         String tampered = token.substring(0, token.length() - 2) + "xx";
         assertThrows(UnauthorizedException.class, () -> jwtService.verifyAndExtractRiderId(tampered));
     }
@@ -52,7 +49,7 @@ class JwtServiceTest {
                 -10,
                 new ObjectMapper()
         );
-        String token = expiredService.createToken(UUID.randomUUID(), "soham_rides");
+        String token = expiredService.createToken(7L, "soham_rides");
         assertThrows(UnauthorizedException.class, () -> expiredService.verifyAndExtractRiderId(token));
     }
 }

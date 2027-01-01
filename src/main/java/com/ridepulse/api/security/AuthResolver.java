@@ -2,8 +2,6 @@ package com.ridepulse.api.security;
 
 import org.springframework.stereotype.Component;
 
-import java.util.UUID;
-
 @Component
 public class AuthResolver {
 
@@ -13,7 +11,7 @@ public class AuthResolver {
         this.jwtService = jwtService;
     }
 
-    public UUID requireRiderId(String authorizationHeader) {
+    public Long requireRiderId(String authorizationHeader) {
         if (authorizationHeader == null || !authorizationHeader.startsWith("Bearer ")) {
             throw new UnauthorizedException("Missing Bearer token");
         }

@@ -8,4 +8,4 @@ databaseChangeLog:
   - include:
       file: db/changelog/changes/004-seed-sample-rides.yaml
   - include:
-      file: db/changelog/changes/005-seed-ongoing-and-upcoming-rides.yaml
+      file: db/changelog/changes/005-migrate-all-tables-to-bigint-identity.yaml

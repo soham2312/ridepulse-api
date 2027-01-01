@@ -1,0 +1,393 @@
+databaseChangeLog:
+  - changeSet:
+      id: 016-migrate-all-tables-to-bigint-identity
+      author: ridepulse
+      changes:
+        - sql:
+            sql: |
+              -- 1. Preserve any real (non-seed) rider accounts & their chosen option codes across the PK migration
+              create temporary table tmp_preserved_riders as
+              select google_sub, username, display_name, avatar_url, bike_model, onboarding_completed, created_at, updated_at
+              from public.riders
+              where google_sub is not null
+                and google_sub <> 'system:t2w_archive';
+
+              create temporary table tmp_preserved_rider_prefs as
+              select r.google_sub, pc.code as cat_code, po.code as opt_code
+              from public.rider_preferences rp
+              join public.riders r on r.id = rp.rider_id
+              join public.preference_options po on po.id = rp.option_id
+              join public.preference_categories pc on pc.id = po.category_id
+              where r.google_sub is not null
+                and r.google_sub <> 'system:t2w_archive';
+
+              -- 2. Drop legacy UUID-keyed tables in dependency order
+              drop table if exists public.friendships cascade;
+              drop table if exists public.rider_locations cascade;
+              drop table if exists public.ride_stops cascade;
+              drop table if exists public.ride_participants cascade;
+              drop table if exists public.ride_preference_tags cascade;
+              drop table if exists public.rider_preferences cascade;
+              drop table if exists public.rides cascade;
+              drop table if exists public.preference_options cascade;
+              drop table if exists public.preference_categories cascade;
+              drop table if exists public.riders cascade;
+
+              -- 3. Recreate all tables using SQL-standard sequential 64-bit integer identity PKs
+              --    (`bigint generated always as identity`) + full foreign-key indexes for fast B-tree joins.
+
+              create table public.riders (
+                  id bigint generated always as identity primary key,
+                  google_sub text not null,
+                  username text not null,
+                  display_name text,
+                  avatar_url text,
+                  bike_model text,
+                  onboarding_completed boolean not null default false,
+                  created_at timestamptz not null default now(),
+                  updated_at timestamptz not null default now()
+              );
+
+              create unique index idx_riders_google_sub
+                  on public.riders (google_sub);
+
+              create unique index idx_riders_username_lower
+                  on public.riders (lower(username));
+
+              create table public.preference_categories (
+                  id bigint generated always as identity primary key,
+                  code text unique not null,
+                  name text not null,
+                  description text,
+                  sort_order integer not null default 0,
+                  is_active boolean not null default true
+              );
+
+              create index idx_pref_categories_active_sort
+                  on public.preference_categories (is_active, sort_order);
+
+              create table public.preference_options (
+                  id bigint generated always as identity primary key,
+                  category_id bigint not null references public.preference_categories(id) on delete cascade,
+                  code text not null,
+                  name text not null,
+                  description text,
+                  source text not null default 'system' check (source in ('system', 'user')),
+                  created_by_rider_id bigint references public.riders(id) on delete set null,
+                  sort_order integer not null default 0,
+                  is_active boolean not null default true,
+                  unique (category_id, code)
+              );
+
+              create index idx_pref_options_cat_active_sort
+                  on public.preference_options (category_id, is_active, sort_order);
+
+              create index idx_pref_options_created_by_rider
+                  on public.preference_options (created_by_rider_id)
+                  where created_by_rider_id is not null;
+
+              create table public.rider_preferences (
+                  rider_id bigint not null references public.riders(id) on delete cascade,
+                  option_id bigint not null references public.preference_options(id) on delete cascade,
+                  created_at timestamptz not null default now(),
+                  primary key (rider_id, option_id)
+              );
+
+              create index idx_rider_pref_option_rider
+                  on public.rider_preferences (option_id, rider_id);
+
+              create table public.rides (
+                  id bigint generated always as identity primary key,
+                  slug text unique,
+                  creator_id bigint not null references public.riders(id) on delete cascade,
+                  title text not null,
+                  description text,
+                  route_summary text,
+                  ride_style text not null default 'chill',
+                  distance_km integer,
+                  start_time timestamptz not null,
+                  start_lat double precision not null,
+                  start_lng double precision not null,
+                  end_lat double precision not null,
+                  end_lng double precision not null,
+                  route_polyline text,
+                  max_riders integer,
+                  status text not null default 'planned' check (status in ('planned', 'active', 'completed', 'cancelled')),
+                  created_at timestamptz not null default now()
+              );
+
+              create index idx_rides_creator_id
+                  on public.rides (creator_id);
+
+              create index idx_rides_status_start_time
+                  on public.rides (status, start_time);
+
+              create table public.ride_preference_tags (
+                  ride_id bigint not null references public.rides(id) on delete cascade,
+                  option_id bigint not null references public.preference_options(id) on delete cascade,
+                  primary key (ride_id, option_id)
+              );
+
+              create index idx_ride_pref_option_ride
+                  on public.ride_preference_tags (option_id, ride_id);
+
+              create table public.ride_participants (
+                  id bigint generated always as identity primary key,
+                  ride_id bigint not null references public.rides(id) on delete cascade,
+                  rider_id bigint not null references public.riders(id) on delete cascade,
+                  role text not null default 'rider' check (role in ('host', 'rider')),
+                  status text not null default 'joined' check (status in ('joined', 'left')),
+                  joined_at timestamptz not null default now(),
+                  unique (ride_id, rider_id)
+              );
+
+              create index idx_ride_participants_rider_id
+                  on public.ride_participants (rider_id);
+
+              create table public.ride_stops (
+                  id bigint generated always as identity primary key,
+                  ride_id bigint not null references public.rides(id) on delete cascade,
+                  name text not null,
+                  stop_type text not null default 'meetup' check (stop_type in ('meetup', 'fuel', 'food', 'viewpoint', 'destination')),
+                  lat double precision not null,
+                  lng double precision not null,
+                  order_index integer not null,
+                  planned_arrival timestamptz
+              );
+
+              create index idx_ride_stops_ride_order
+                  on public.ride_stops (ride_id, order_index);
+
+              create table public.rider_locations (
+                  ride_id bigint not null references public.rides(id) on delete cascade,
+                  rider_id bigint not null references public.riders(id) on delete cascade,
+                  lat double precision not null,
+                  lng double precision not null,
+                  heading real,
+                  speed real,
+                  updated_at timestamptz not null default now(),
+                  primary key (ride_id, rider_id)
+              );
+
+              create index idx_rider_locations_rider_id
+                  on public.rider_locations (rider_id);
+
+              create table public.friendships (
+                  id bigint generated always as identity primary key,
+                  requester_id bigint not null references public.riders(id) on delete cascade,
+                  addressee_id bigint not null references public.riders(id) on delete cascade,
+                  status text not null default 'pending' check (status in ('pending', 'accepted', 'blocked')),
+                  created_at timestamptz not null default now(),
+                  unique (requester_id, addressee_id),
+                  check (requester_id <> addressee_id)
+              );
+
+              create index idx_friendships_addressee_id
+                  on public.friendships (addressee_id);
+      rollback:
+        - sql:
+            sql: |
+              -- Schema conversion to bigint identity is forward-only; see 001-004 for legacy UUID baseline.
+
+  - changeSet:
+      id: 017-reseed-catalog-and-trips-with-bigint-ids
+      author: ridepulse
+      changes:
+        - sql:
+            sql: |
+              -- 1. Seed Level 1 preference categories
+              insert into public.preference_categories (code, name, description, sort_order) values
+                ('terrain',    'Terrain & Road Type', 'What kind of roads you enjoy riding', 1),
+                ('distance',   'Ride Distance',       'Preferred total ride distance', 2),
+                ('duration',   'Trip Duration',       'How long you like to stay on the road', 3),
+                ('pace',       'Riding Pace',         'Your preferred group riding tempo', 4),
+                ('timing',     'Preferred Time',      'When you usually ride', 5),
+                ('experience', 'Experience Level',    'Your comfort level in group rides', 6),
+                ('bike_class', 'Bike Class',          'The style of motorcycle you ride', 7)
+              on conflict (code) do nothing;
+
+              -- 2. Seed Level 2 preference options
+              with opts(cat_code, opt_code, opt_name, opt_desc, sort_order) as (
+                values
+                  ('terrain', 'hilly',              'Hilly Areas',              'Rolling hills and elevation climbs', 1),
+                  ('terrain', 'ghats',              'Ghats & Hairpins',         'Twisty mountain switchbacks', 2),
+                  ('terrain', 'forest_trails',      'Forest & Wildlife Trails', 'Jungle and reserve-adjacent roads', 3),
+                  ('terrain', 'coastal',            'Coastal & Beach Routes',   'Seaside highways and beaches', 4),
+                  ('terrain', 'backwaters_islands', 'Backwaters & Islands',     'Scenic island and backwater stretches', 5),
+                  ('terrain', 'highway',            'Open Highways',            'Fast multi-lane tarmac runs', 6),
+                  ('terrain', 'high_altitude',      'High Altitude Passes',     'Mountain passes and expeditions', 7),
+                  ('terrain', 'offroad',            'Trails & Off-Road',        'Gravel, dirt, and unmapped tracks', 8),
+                  ('terrain', 'coffee_estates',     'Coffee & Tea Estates',     'Misty estate bends and viewpoints', 9),
+
+                  ('distance', 'short_under_300',      'Under 300 km',    'Quick local loops and breakfast runs', 1),
+                  ('distance', 'medium_300_700',       '300 - 700 km',    'Classic weekend hill & ghat runs', 2),
+                  ('distance', 'long_700_1200',        '700 - 1,200 km',  'Extended multi-day highway & coast loops', 3),
+                  ('distance', 'expedition_1200_plus', '1,200+ km',       'Cross-state and Himalayan expeditions', 4),
+
+                  ('duration', 'breakfast_ride', 'Breakfast Ride',  'Half-day morning run', 1),
+                  ('duration', 'one_day',        '1 Day',           'Dawn-to-dusk return ride', 2),
+                  ('duration', 'weekend',        'Weekend (2-3d)',  'Saturday-Sunday getaway', 3),
+                  ('duration', 'multi_day',      'Multi-Day (4d+)', 'Long touring or expedition', 4),
+
+                  ('pace', 'chill',    'Chill & Scenic', 'Relaxed pace with photo & chai stops', 1),
+                  ('pace', 'touring',  'Steady Touring', 'Consistent group cruising speed', 2),
+                  ('pace', 'spirited', 'Spirited',       'Brisk pace through twisties', 3),
+
+                  ('timing', 'early_morning',    'Early Morning', 'Dawn rollouts before traffic', 1),
+                  ('timing', 'weekend_only',     'Weekends Only', 'Saturday and Sunday rides', 2),
+                  ('timing', 'long_weekend',     'Long Weekends', '3+ day holiday breaks', 3),
+                  ('timing', 'seasonal_monsoon', 'Monsoon Rides', 'Mist, rain, and lush green ghats', 4),
+
+                  ('experience', 'beginner',     'Beginner',     'New to group riding', 1),
+                  ('experience', 'intermediate', 'Intermediate', 'Comfortable with ghats and 400+ km', 2),
+                  ('experience', 'veteran',      'Veteran',      'Multi-day and expedition ready', 3),
+
+                  ('bike_class', 'commuter_150_250', '150-250cc',        'Agile lightweights and street bikes', 1),
+                  ('bike_class', 'cruiser_350_plus', 'Cruiser (350cc+)', 'Relaxed highway and retro cruisers', 2),
+                  ('bike_class', 'adventure_tourer', 'ADV / Dual-Sport', 'Long-travel tourers built for all roads', 3),
+                  ('bike_class', 'naked_sport',      'Naked / Sport',    'Performance tarmac and twisty bikes', 4)
+              )
+              insert into public.preference_options (category_id, code, name, description, source, sort_order)
+              select c.id, o.opt_code, o.opt_name, o.opt_desc, 'system', o.sort_order
+              from opts o
+              join public.preference_categories c on c.code = o.cat_code
+              on conflict (category_id, code) do nothing;
+
+              -- 3. Restore any preserved real riders & their preferences
+              insert into public.riders (google_sub, username, display_name, avatar_url, bike_model, onboarding_completed, created_at, updated_at)
+              select google_sub, username, display_name, avatar_url, bike_model, onboarding_completed, created_at, updated_at
+              from tmp_preserved_riders
+              on conflict (google_sub) do nothing;
+
+              insert into public.rider_preferences (rider_id, option_id)
+              select r.id, po.id
+              from tmp_preserved_rider_prefs tp
+              join public.riders r on r.google_sub = tp.google_sub
+              join public.preference_categories pc on pc.code = tp.cat_code
+              join public.preference_options po on po.category_id = pc.id and po.code = tp.opt_code
+              on conflict (rider_id, option_id) do nothing;
+
+              drop table if exists tmp_preserved_rider_prefs;
+              drop table if exists tmp_preserved_riders;
+
+              -- 4. Seed system archive rider + Ongoing, Upcoming, and Completed trips
+              insert into public.riders (google_sub, username, display_name, bike_model, onboarding_completed)
+              values ('system:t2w_archive', 't2w_archive', 'Tales on 2 Wheels Archive', 'Community Archive', true)
+              on conflict (google_sub) do nothing;
+
+              with seed_rides(slug, title, description, route_summary, ride_style, distance_km, start_time, start_lat, start_lng, end_lat, end_lng, status) as (
+                values
+                  ('t2w-038-ajanta-ellora', '#038 Heritage Trail — Ajanta & Ellora', '8-day Deccan plateau heritage expedition rolling across historic forts, caves, and open highways.', 'Bangalore -> Bijapur -> Aurangabad', 'touring', 2500, '2026-12-28T00:30:00Z'::timestamptz, 12.9716, 77.5946, 19.8762, 75.3433, 'active'),
+                  ('western-ghats-kudremukha-live', 'Western Ghats Ridge & Kudremukha Loop', 'Live pack rolling through misty ridge roads, tea estates, and sweeping ghat switchbacks.', 'Bangalore -> Kalasa -> Kudremukha', 'touring', 650, '2027-01-01T00:00:00Z'::timestamptz, 12.9716, 77.5946, 13.2226, 75.2510, 'active'),
+
+                  ('t2w-039-coast-palolem', '#039 Ride to Coast — Palolem & Goa', 'Annual multi-day coastal run hitting Konkan sea highways, palm-lined bends, and sunset beaches.', 'Bangalore -> Honnavar -> Palolem Beach', 'touring', 1100, '2027-01-23T00:00:00Z'::timestamptz, 12.9716, 77.5946, 15.0100, 74.0232, 'planned'),
+                  ('coorg-mandalpatti-weekend', 'Coorg & Mandalpatti Estate Weekend', 'Relaxed weekend escape winding through Kodagu coffee plantations and highland viewpoints.', 'Bangalore -> Madikeri -> Mandalpatti', 'chill', 560, '2027-02-06T00:30:00Z'::timestamptz, 12.9716, 77.5946, 12.4244, 75.7382, 'planned'),
+                  ('yercaud-20-hairpins', 'Yercaud 20-Hairpin Sunrise Run', 'Dawn highway blast into 20 crisp hairpin climbs and lakefront breakfast in the Shevaroy Hills.', 'Bangalore -> Salem -> Yercaud', 'spirited', 460, '2027-01-17T00:00:00Z'::timestamptz, 12.9716, 77.5946, 11.7753, 78.2093, 'planned'),
+                  ('nandi-lepakshi-breakfast', 'Nandi & Lepakshi Heritage Breakfast Run', 'Beginner-friendly early morning tarmac run for riders tuning into pack formation riding.', 'Bangalore -> Devanahalli -> Lepakshi', 'chill', 260, '2027-01-10T00:15:00Z'::timestamptz, 12.9716, 77.5946, 13.8031, 77.6094, 'planned'),
+
+                  ('kolli-hills-70-bends', 'Kolli Hills — The 70 Bends', 'Iconic weekend twisties climbing 70 hairpin bends.', 'Bangalore -> Salem -> Kolli Hills', 'spirited', 500, '2025-11-15T00:00:00Z'::timestamptz, 12.9716, 77.5946, 11.2485, 78.3387, 'completed'),
+                  ('valparai-anamalai', 'Valparai & Anamalai Hills', 'Winding mountain roads through tea estates and Sholayar Dam.', 'Bangalore -> Pollachi -> Valparai', 'touring', 1000, '2025-10-18T00:00:00Z'::timestamptz, 12.9716, 77.5946, 10.3270, 76.9554, 'completed'),
+                  ('kodachadri-hills', 'Kodachadri Hills', 'Scenic Western Ghats twisties and hilltop stays above the clouds.', 'Bangalore -> Shimoga -> Kodachadri', 'touring', 800, '2025-09-20T00:00:00Z'::timestamptz, 12.9716, 77.5946, 13.8576, 74.8726, 'completed'),
+                  ('chikmagalur-mullayanagiri', 'Chikmagalur & Mullayanagiri', 'Classic coffee estate bends and peak climb.', 'Bangalore -> Hassan -> Chikmagalur', 'chill', 540, '2025-08-23T00:00:00Z'::timestamptz, 12.9716, 77.5946, 13.3161, 75.7720, 'completed'),
+                  ('sakleshpur-the-beginning', 'Sakleshpur — The Beginning', 'Misty Western Ghats slopes and green plantation roads.', 'Bangalore -> Hassan -> Sakleshpur', 'chill', 490, '2025-07-19T00:00:00Z'::timestamptz, 12.9716, 77.5946, 12.9442, 75.7866, 'completed'),
+                  ('agumbe-rainforest', 'Agumbe Rainforest Run', 'Heavy rainforest hairpins through classic Western Ghats mist.', 'Bangalore -> Thirthahalli -> Agumbe', 'touring', 600, '2025-06-21T00:00:00Z'::timestamptz, 12.9716, 77.5946, 13.5029, 75.0906, 'completed'),
+                  ('br-hills-jungle-tales', 'BR Hills — Jungle Tales', 'Winding forest highway towards Biligiriranga Hills.', 'Bangalore -> Mysore -> BR Hills', 'chill', 520, '2025-05-17T00:00:00Z'::timestamptz, 12.9716, 77.5946, 11.9950, 77.1436, 'completed'),
+                  ('bandipur-forest-trails', 'Bandipur Forest Trails', 'Jungle-adjacent southern reserve run.', 'Bangalore -> Gundlupet -> Bandipur', 'chill', 450, '2025-04-12T00:00:00Z'::timestamptz, 12.9716, 77.5946, 11.6664, 76.6291, 'completed'),
+                  ('coastal-karnataka-loop', 'Coastal Karnataka Loop', 'Multi-day highway run down the western seaboard.', 'Bangalore -> Mangalore -> Karwar', 'touring', 1067, '2025-03-14T00:00:00Z'::timestamptz, 12.9716, 77.5946, 12.9141, 74.8560, 'completed'),
+                  ('gokarna-beach-run', 'Gokarna Beach Run', 'Weekend ride to Konkan coastal roads and beaches.', 'Bangalore -> Hubli -> Gokarna', 'chill', 700, '2025-02-15T00:00:00Z'::timestamptz, 12.9716, 77.5946, 14.5479, 74.3188, 'completed'),
+                  ('himalayan-tales-ladakh', 'Himalayan Tales — Leh & Ladakh', 'High-altitude expedition across Himalayan mountain passes.', 'Manali -> Keylong -> Leh', 'touring', 3300, '2024-07-05T00:00:00Z'::timestamptz, 32.2396, 77.1887, 34.1526, 77.5771, 'completed')
+              )
+              insert into public.rides (slug, creator_id, title, description, route_summary, ride_style, distance_km, start_time, start_lat, start_lng, end_lat, end_lng, status)
+              select sr.slug, ar.id, sr.title, sr.description, sr.route_summary, sr.ride_style, sr.distance_km, sr.start_time, sr.start_lat, sr.start_lng, sr.end_lat, sr.end_lng, sr.status
+              from seed_rides sr
+              cross join (select id from public.riders where google_sub = 'system:t2w_archive' limit 1) ar
+              on conflict (slug) do nothing;
+
+              with tags(ride_slug, opt_code) as (
+                values
+                  ('t2w-038-ajanta-ellora', 'highway'),
+                  ('t2w-038-ajanta-ellora', 'expedition_1200_plus'),
+                  ('t2w-038-ajanta-ellora', 'multi_day'),
+                  ('t2w-038-ajanta-ellora', 'touring'),
+                  ('western-ghats-kudremukha-live', 'ghats'),
+                  ('western-ghats-kudremukha-live', 'hilly'),
+                  ('western-ghats-kudremukha-live', 'coffee_estates'),
+                  ('western-ghats-kudremukha-live', 'medium_300_700'),
+                  ('western-ghats-kudremukha-live', 'weekend'),
+
+                  ('t2w-039-coast-palolem', 'coastal'),
+                  ('t2w-039-coast-palolem', 'highway'),
+                  ('t2w-039-coast-palolem', 'long_700_1200'),
+                  ('t2w-039-coast-palolem', 'multi_day'),
+                  ('t2w-039-coast-palolem', 'long_weekend'),
+                  ('coorg-mandalpatti-weekend', 'coffee_estates'),
+                  ('coorg-mandalpatti-weekend', 'hilly'),
+                  ('coorg-mandalpatti-weekend', 'medium_300_700'),
+                  ('coorg-mandalpatti-weekend', 'weekend'),
+                  ('coorg-mandalpatti-weekend', 'chill'),
+                  ('yercaud-20-hairpins', 'ghats'),
+                  ('yercaud-20-hairpins', 'hilly'),
+                  ('yercaud-20-hairpins', 'medium_300_700'),
+                  ('yercaud-20-hairpins', 'one_day'),
+                  ('yercaud-20-hairpins', 'early_morning'),
+                  ('yercaud-20-hairpins', 'spirited'),
+                  ('nandi-lepakshi-breakfast', 'highway'),
+                  ('nandi-lepakshi-breakfast', 'short_under_300'),
+                  ('nandi-lepakshi-breakfast', 'breakfast_ride'),
+                  ('nandi-lepakshi-breakfast', 'early_morning'),
+                  ('nandi-lepakshi-breakfast', 'beginner'),
+
+                  ('kolli-hills-70-bends', 'ghats'),
+                  ('kolli-hills-70-bends', 'hilly'),
+                  ('kolli-hills-70-bends', 'medium_300_700'),
+                  ('kolli-hills-70-bends', 'weekend'),
+                  ('valparai-anamalai', 'ghats'),
+                  ('valparai-anamalai', 'coffee_estates'),
+                  ('valparai-anamalai', 'long_700_1200'),
+                  ('valparai-anamalai', 'multi_day'),
+                  ('kodachadri-hills', 'ghats'),
+                  ('kodachadri-hills', 'hilly'),
+                  ('kodachadri-hills', 'long_700_1200'),
+                  ('kodachadri-hills', 'weekend'),
+                  ('chikmagalur-mullayanagiri', 'hilly'),
+                  ('chikmagalur-mullayanagiri', 'coffee_estates'),
+                  ('chikmagalur-mullayanagiri', 'medium_300_700'),
+                  ('chikmagalur-mullayanagiri', 'weekend'),
+                  ('sakleshpur-the-beginning', 'hilly'),
+                  ('sakleshpur-the-beginning', 'ghats'),
+                  ('sakleshpur-the-beginning', 'medium_300_700'),
+                  ('sakleshpur-the-beginning', 'weekend'),
+                  ('agumbe-rainforest', 'ghats'),
+                  ('agumbe-rainforest', 'forest_trails'),
+                  ('agumbe-rainforest', 'seasonal_monsoon'),
+                  ('agumbe-rainforest', 'medium_300_700'),
+                  ('br-hills-jungle-tales', 'forest_trails'),
+                  ('br-hills-jungle-tales', 'hilly'),
+                  ('br-hills-jungle-tales', 'medium_300_700'),
+                  ('br-hills-jungle-tales', 'weekend'),
+                  ('bandipur-forest-trails', 'forest_trails'),
+                  ('bandipur-forest-trails', 'medium_300_700'),
+                  ('bandipur-forest-trails', 'weekend'),
+                  ('coastal-karnataka-loop', 'coastal'),
+                  ('coastal-karnataka-loop', 'highway'),
+                  ('coastal-karnataka-loop', 'long_700_1200'),
+                  ('coastal-karnataka-loop', 'multi_day'),
+                  ('gokarna-beach-run', 'coastal'),
+                  ('gokarna-beach-run', 'highway'),
+                  ('gokarna-beach-run', 'medium_300_700'),
+                  ('gokarna-beach-run', 'weekend'),
+                  ('himalayan-tales-ladakh', 'high_altitude'),
+                  ('himalayan-tales-ladakh', 'hilly'),
+                  ('himalayan-tales-ladakh', 'expedition_1200_plus'),
+                  ('himalayan-tales-ladakh', 'multi_day')
+              )
+              insert into public.ride_preference_tags (ride_id, option_id)
+              select r.id, po.id
+              from tags t
+              join public.rides r on r.slug = t.ride_slug
+              join public.preference_options po on po.code = t.opt_code
+              on conflict (ride_id, option_id) do nothing;
+      rollback:
+        - sql:
+            sql: |
+              delete from public.rides where slug is not null;

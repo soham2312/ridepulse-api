@@ -21,7 +21,6 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.NoSuchElementException;
-import java.util.UUID;
 import java.util.regex.Pattern;
 
 @RestController
@@ -57,7 +56,7 @@ public class RiderController {
         boolean taken;
         if (authHeader != null && authHeader.startsWith("Bearer ")) {
             try {
-                UUID callerId = authResolver.requireRiderId(authHeader);
+                Long callerId = authResolver.requireRiderId(authHeader);
                 taken = repository.isUsernameTakenByOther(candidate, callerId);
             } catch (Exception ignored) {
                 taken = repository.isUsernameTaken(candidate);
@@ -78,7 +77,7 @@ public class RiderController {
     public ResponseEntity<RiderProfileResponse> getMe(
             @RequestHeader(value = "Authorization", required = false) String authHeader
     ) {
-        UUID riderId = authResolver.requireRiderId(authHeader);
+        Long riderId = authResolver.requireRiderId(authHeader);
         return ResponseEntity.ok(repository.getRiderProfile(riderId));
     }
 
@@ -87,7 +86,7 @@ public class RiderController {
             @RequestHeader(value = "Authorization", required = false) String authHeader,
             @RequestBody UpdateRiderRequest request
     ) {
-        UUID riderId = authResolver.requireRiderId(authHeader);
+        Long riderId = authResolver.requireRiderId(authHeader);
         String username = validateAndNormalizeUsername(request.username());
 
         if (repository.isUsernameTakenByOther(username, riderId)) {
@@ -120,7 +119,7 @@ public class RiderController {
     public ResponseEntity<List<RiderPreferenceDto>> getMyPreferences(
             @RequestHeader(value = "Authorization", required = false) String authHeader
     ) {
-        UUID riderId = authResolver.requireRiderId(authHeader);
+        Long riderId = authResolver.requireRiderId(authHeader);
         return ResponseEntity.ok(repository.findRiderPreferences(riderId));
     }
 
@@ -129,7 +128,7 @@ public class RiderController {
             @RequestHeader(value = "Authorization", required = false) String authHeader,
             @RequestBody UpdatePreferencesRequest request
     ) {
-        UUID riderId = authResolver.requireRiderId(authHeader);
+        Long riderId = authResolver.requireRiderId(authHeader);
         List<RiderPreferenceDto> updated = repository.replaceRiderPreferences(riderId, request.optionIds());
         return ResponseEntity.ok(updated);
     }

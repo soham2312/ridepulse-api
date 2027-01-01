@@ -16,7 +16,6 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.List;
 import java.util.Optional;
-import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -59,7 +58,7 @@ class AuthControllerTest {
 
     @Test
     void googleLoginReturnsAuthenticatedSessionForExistingCompletedRider() throws Exception {
-        UUID riderId = UUID.randomUUID();
+        Long riderId = 12L;
         GoogleUserInfo googleUser = new GoogleUserInfo("sub-existing", "Soham", "https://example.com/a.png");
         RiderSummaryDto summary = new RiderSummaryDto(
                 riderId,
@@ -82,13 +81,14 @@ class AuthControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("AUTHENTICATED"))
                 .andExpect(jsonPath("$.token").value("access.jwt.token"))
+                .andExpect(jsonPath("$.rider.id").value(12))
                 .andExpect(jsonPath("$.rider.username").value("soham_rides"));
     }
 
     @Test
-    void completeSignupCreatesAccountAndIssuesAccessToken() throws Exception {
-        UUID riderId = UUID.randomUUID();
-        UUID optId = UUID.randomUUID();
+    void completeSignupCreatesAccountWithAutoIncrementIdAndIssuesAccessToken() throws Exception {
+        Long riderId = 15L;
+        Long optId = 102L;
         GoogleUserInfo googleUser = new GoogleUserInfo("sub-new-1", "Soham", "https://example.com/pic.png");
         RiderProfileResponse created = new RiderProfileResponse(
                 riderId,
@@ -119,7 +119,7 @@ class AuthControllerTest {
                   "displayName": "Soham",
                   "avatarUrl": "data:image/svg+xml;utf8,<svg/>",
                   "bikeModel": "Himalayan 450",
-                  "optionIds": ["%s"]
+                  "optionIds": [%d]
                 }
                 """.formatted(optId);
 
@@ -128,6 +128,7 @@ class AuthControllerTest {
                         .content(body))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.token").value("new.access.jwt"))
+                .andExpect(jsonPath("$.rider.id").value(15))
                 .andExpect(jsonPath("$.rider.username").value("soham_adv"))
                 .andExpect(jsonPath("$.rider.avatarUrl").value("data:image/svg+xml;utf8,<svg/>"));
     }

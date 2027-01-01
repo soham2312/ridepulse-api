@@ -23,7 +23,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Optional;
-import java.util.UUID;
 
 @Repository
 public class RidePulseRepository {
@@ -32,7 +31,7 @@ public class RidePulseRepository {
         Timestamp createdTs = rs.getTimestamp("created_at");
         String createdIso = createdTs != null ? createdTs.toInstant().toString() : Instant.now().toString();
         return new RiderSummaryDto(
-                rs.getObject("id", UUID.class),
+                rs.getLong("id"),
                 rs.getString("username"),
                 rs.getString("display_name"),
                 rs.getString("avatar_url"),
@@ -60,7 +59,7 @@ public class RidePulseRepository {
         ).stream().findFirst();
     }
 
-    public Optional<RiderSummaryDto> findRiderById(UUID riderId) {
+    public Optional<RiderSummaryDto> findRiderById(Long riderId) {
         return jdbcTemplate.query(
                 """
                 select id, username, display_name, avatar_url, bike_model, onboarding_completed, created_at
@@ -72,7 +71,7 @@ public class RidePulseRepository {
         ).stream().findFirst();
     }
 
-    public RiderProfileResponse getRiderProfile(UUID riderId) {
+    public RiderProfileResponse getRiderProfile(Long riderId) {
         RiderSummaryDto rider = findRiderById(riderId)
                 .orElseThrow(() -> new NoSuchElementException("Rider not found"));
         List<RiderPreferenceDto> prefs = findRiderPreferences(riderId);
@@ -88,7 +87,7 @@ public class RidePulseRepository {
         return count != null && count > 0;
     }
 
-    public boolean isUsernameTakenByOther(String username, UUID riderId) {
+    public boolean isUsernameTakenByOther(String username, Long riderId) {
         Integer count = jdbcTemplate.queryForObject(
                 "select count(*) from public.riders where lower(username) = lower(?) and id <> ?",
                 Integer.class,
@@ -105,16 +104,16 @@ public class RidePulseRepository {
             String displayName,
             String avatarUrl,
             String bikeModel,
-            List<UUID> optionIds
+            List<Long> optionIds
     ) {
-        List<UUID> uniqueIds = optionIds == null ? List.of() : optionIds.stream().distinct().toList();
+        List<Long> uniqueIds = optionIds == null ? List.of() : optionIds.stream().distinct().toList();
         if (uniqueIds.isEmpty()) {
             throw new IllegalArgumentException("Please select at least one riding preference");
         }
         validateActiveOptionIds(uniqueIds);
 
         Optional<RiderSummaryDto> existing = findRiderByGoogleSub(googleSub);
-        UUID riderId;
+        Long riderId;
 
         if (existing.isPresent()) {
             riderId = existing.get().id();
@@ -134,20 +133,24 @@ public class RidePulseRepository {
             if (isUsernameTaken(username)) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "Username is already taken");
             }
-            riderId = UUID.randomUUID();
-            jdbcTemplate.update(
+            riderId = jdbcTemplate.queryForObject(
                     """
                     insert into public.riders (
-                        id, google_sub, username, display_name, avatar_url, bike_model, onboarding_completed
+                        google_sub, username, display_name, avatar_url, bike_model, onboarding_completed
                     )
-                    values (?, ?, ?, ?, ?, ?, true)
+                    values (?, ?, ?, ?, ?, true)
+                    returning id
                     """,
-                    riderId, googleSub, username, displayName, avatarUrl, bikeModel
+                    Long.class,
+                    googleSub, username, displayName, avatarUrl, bikeModel
             );
+            if (riderId == null) {
+                throw new IllegalStateException("Failed to generate rider ID");
+            }
         }
 
         jdbcTemplate.update("delete from public.rider_preferences where rider_id = ?", riderId);
-        for (UUID optionId : uniqueIds) {
+        for (Long optionId : uniqueIds) {
             jdbcTemplate.update(
                     "insert into public.rider_preferences (rider_id, option_id) values (?, ?)",
                     riderId, optionId
@@ -158,7 +161,7 @@ public class RidePulseRepository {
     }
 
     public RiderSummaryDto updateRider(
-            UUID riderId,
+            Long riderId,
             String username,
             String displayName,
             String avatarUrl,
@@ -179,7 +182,7 @@ public class RidePulseRepository {
     }
 
     public List<PreferenceCategoryDto> findPreferenceCatalog() {
-        Map<UUID, PreferenceCategoryDto> categories = new LinkedHashMap<>();
+        Map<Long, PreferenceCategoryDto> categories = new LinkedHashMap<>();
 
         jdbcTemplate.query(
                 """
@@ -189,7 +192,7 @@ public class RidePulseRepository {
                 order by sort_order, name
                 """,
                 rs -> {
-                    UUID id = rs.getObject("id", UUID.class);
+                    Long id = rs.getLong("id");
                     categories.put(id, new PreferenceCategoryDto(
                             id,
                             rs.getString("code"),
@@ -209,11 +212,11 @@ public class RidePulseRepository {
                 order by sort_order, name
                 """,
                 rs -> {
-                    UUID catId = rs.getObject("category_id", UUID.class);
+                    Long catId = rs.getLong("category_id");
                     PreferenceCategoryDto cat = categories.get(catId);
                     if (cat != null) {
                         cat.options().add(new PreferenceOptionDto(
-                                rs.getObject("id", UUID.class),
+                                rs.getLong("id"),
                                 rs.getString("code"),
                                 rs.getString("name"),
                                 rs.getString("description"),
@@ -227,7 +230,7 @@ public class RidePulseRepository {
         return new ArrayList<>(categories.values());
     }
 
-    public List<RiderPreferenceDto> findRiderPreferences(UUID riderId) {
+    public List<RiderPreferenceDto> findRiderPreferences(Long riderId) {
         return jdbcTemplate.query(
                 """
                 select c.code as category_code,
@@ -246,7 +249,7 @@ public class RidePulseRepository {
                 (rs, rowNum) -> new RiderPreferenceDto(
                         rs.getString("category_code"),
                         rs.getString("category_name"),
-                        rs.getObject("option_id", UUID.class),
+                        rs.getLong("option_id"),
                         rs.getString("option_code"),
                         rs.getString("option_name")
                 ),
@@ -255,12 +258,12 @@ public class RidePulseRepository {
     }
 
     @Transactional
-    public List<RiderPreferenceDto> replaceRiderPreferences(UUID riderId, List<UUID> optionIds) {
-        List<UUID> uniqueIds = optionIds == null ? List.of() : optionIds.stream().distinct().toList();
+    public List<RiderPreferenceDto> replaceRiderPreferences(Long riderId, List<Long> optionIds) {
+        List<Long> uniqueIds = optionIds == null ? List.of() : optionIds.stream().distinct().toList();
         validateActiveOptionIds(uniqueIds);
 
         jdbcTemplate.update("delete from public.rider_preferences where rider_id = ?", riderId);
-        for (UUID optionId : uniqueIds) {
+        for (Long optionId : uniqueIds) {
             jdbcTemplate.update(
                     "insert into public.rider_preferences (rider_id, option_id) values (?, ?)",
                     riderId, optionId
@@ -280,12 +283,12 @@ public class RidePulseRepository {
     public record CreateOptionResult(PreferenceOptionDto option, boolean created) {}
 
     @Transactional
-    public CreateOptionResult createOrGetOption(String categoryCode, String name, String description, UUID riderId) {
-        UUID categoryId;
+    public CreateOptionResult createOrGetOption(String categoryCode, String name, String description, Long riderId) {
+        Long categoryId;
         try {
             categoryId = jdbcTemplate.queryForObject(
                     "select id from public.preference_categories where code = ? and is_active = true",
-                    UUID.class, categoryCode
+                    Long.class, categoryCode
             );
         } catch (EmptyResultDataAccessException ex) {
             throw new NoSuchElementException("Preference category not found: " + categoryCode);
@@ -303,7 +306,7 @@ public class RidePulseRepository {
                 where category_id = ? and code = ?
                 """,
                 (rs, rowNum) -> new PreferenceOptionDto(
-                        rs.getObject("id", UUID.class),
+                        rs.getLong("id"),
                         rs.getString("code"),
                         rs.getString("name"),
                         rs.getString("description"),
@@ -317,14 +320,18 @@ public class RidePulseRepository {
             return new CreateOptionResult(existing.get(), false);
         }
 
-        UUID newId = UUID.randomUUID();
-        jdbcTemplate.update(
+        Long newId = jdbcTemplate.queryForObject(
                 """
-                insert into public.preference_options (id, category_id, code, name, description, source, created_by_rider_id, sort_order)
-                values (?, ?, ?, ?, ?, 'user', ?, 99)
+                insert into public.preference_options (category_id, code, name, description, source, created_by_rider_id, sort_order)
+                values (?, ?, ?, ?, 'user', ?, 99)
+                returning id
                 """,
-                newId, categoryId, code, name.trim(), description, riderId
+                Long.class,
+                categoryId, code, name.trim(), description, riderId
         );
+        if (newId == null) {
+            throw new IllegalStateException("Failed to generate preference option ID");
+        }
 
         return new CreateOptionResult(
                 new PreferenceOptionDto(newId, code, name.trim(), description, "user", 99),
@@ -378,7 +385,7 @@ public class RidePulseRepository {
         List<RideSummaryDto> base = jdbcTemplate.query(
                 sql.toString(),
                 (rs, rowNum) -> new RideSummaryDto(
-                        rs.getObject("id", UUID.class),
+                        rs.getLong("id"),
                         rs.getString("title"),
                         rs.getString("description"),
                         rs.getString("route_summary"),
@@ -395,7 +402,7 @@ public class RidePulseRepository {
             return base;
         }
 
-        Map<UUID, List<String>> tagMap = new LinkedHashMap<>();
+        Map<Long, List<String>> tagMap = new LinkedHashMap<>();
         String placeholders = String.join(",", base.stream().map(r -> "?").toList());
         jdbcTemplate.query(
                 """
@@ -404,7 +411,7 @@ public class RidePulseRepository {
                 join public.preference_options po on po.id = rt.option_id
                 where rt.ride_id in (""" + placeholders + ") order by po.code",
                 rs -> {
-                    UUID rideId = rs.getObject("ride_id", UUID.class);
+                    Long rideId = rs.getLong("ride_id");
                     tagMap.computeIfAbsent(rideId, k -> new ArrayList<>()).add(rs.getString("code"));
                 },
                 base.stream().map(RideSummaryDto::id).toArray()
@@ -431,7 +438,7 @@ public class RidePulseRepository {
         );
     }
 
-    private void validateActiveOptionIds(List<UUID> uniqueIds) {
+    private void validateActiveOptionIds(List<Long> uniqueIds) {
         if (uniqueIds.isEmpty()) {
             return;
         }

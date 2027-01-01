@@ -1,7 +1,6 @@
 package com.ridepulse.api.dto;
 
 import java.util.List;
-import java.util.UUID;
 
 public final class ApiDtos {
 
@@ -18,7 +17,7 @@ public final class ApiDtos {
     ) {}
 
     public record RiderSummaryDto(
-            UUID id,
+            Long id,
             String username,
             String displayName,
             String avatarUrl,
@@ -28,7 +27,7 @@ public final class ApiDtos {
     ) {}
 
     public record PreferenceOptionDto(
-            UUID id,
+            Long id,
             String code,
             String name,
             String description,
@@ -37,7 +36,7 @@ public final class ApiDtos {
     ) {}
 
     public record PreferenceCategoryDto(
-            UUID id,
+            Long id,
             String code,
             String name,
             String description,
@@ -50,13 +49,13 @@ public final class ApiDtos {
     public record RiderPreferenceDto(
             String categoryCode,
             String categoryName,
-            UUID optionId,
+            Long optionId,
             String optionCode,
             String optionName
     ) {}
 
     public record RiderProfileResponse(
-            UUID id,
+            Long id,
             String username,
             String displayName,
             String avatarUrl,
@@ -80,7 +79,7 @@ public final class ApiDtos {
             String displayName,
             String avatarUrl,
             String bikeModel,
-            List<UUID> optionIds
+            List<Long> optionIds
     ) {}
 
     public record AuthSessionResponse(
@@ -102,12 +101,12 @@ public final class ApiDtos {
             String bikeModel
     ) {}
 
-    public record UpdatePreferencesRequest(List<UUID> optionIds) {}
+    public record UpdatePreferencesRequest(List<Long> optionIds) {}
 
     public record CreateOptionRequest(String name, String description) {}
 
     public record RideSummaryDto(
-            UUID id,
+            Long id,
             String title,
             String description,
             String routeSummary,

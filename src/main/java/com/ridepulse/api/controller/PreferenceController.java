@@ -15,8 +15,6 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.UUID;
-
 @RestController
 @RequestMapping("/api/preferences")
 public class PreferenceController {
@@ -40,7 +38,7 @@ public class PreferenceController {
             @PathVariable String categoryCode,
             @RequestBody CreateOptionRequest request
     ) {
-        UUID riderId = authResolver.requireRiderId(authHeader);
+        Long riderId = authResolver.requireRiderId(authHeader);
         if (request.name() == null || request.name().isBlank()) {
             throw new IllegalArgumentException("Option name is required");
         }

@@ -14,7 +14,6 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.UUID;
 
 @Service
 public class JwtService {
@@ -36,9 +35,9 @@ public class JwtService {
         this.objectMapper = objectMapper;
     }
 
-    public String createToken(UUID riderId, String username) {
+    public String createToken(Long riderId, String username) {
         Map<String, Object> claims = new LinkedHashMap<>();
-        claims.put("sub", riderId.toString());
+        claims.put("sub", String.valueOf(riderId));
         claims.put("username", username);
         claims.put("purpose", "access");
         return signClaims(claims, ttlSeconds);
@@ -53,14 +52,20 @@ public class JwtService {
         return signClaims(claims, ONBOARDING_TTL_SECONDS);
     }
 
-    public UUID verifyAndExtractRiderId(String token) {
+    public Long verifyAndExtractRiderId(String token) {
         JsonNode payload = verifyAndReadPayload(token);
         String purpose = payload.path("purpose").asText("access");
         if (!"access".equals(purpose)) {
             throw new UnauthorizedException("Token is not an access token");
         }
         try {
-            return UUID.fromString(payload.path("sub").asText());
+            long id = Long.parseLong(payload.path("sub").asText());
+            if (id <= 0) {
+                throw new UnauthorizedException("Invalid rider ID in token");
+            }
+            return id;
+        } catch (UnauthorizedException ex) {
+            throw ex;
         } catch (Exception ex) {
             throw new UnauthorizedException("Invalid token subject");
         }
