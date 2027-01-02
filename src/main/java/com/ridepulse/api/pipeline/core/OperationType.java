@@ -1,0 +1,16 @@
+package com.ridepulse.api.pipeline.core;
+
+/**
+ * Unique write operation identifier — each mutating endpoint in RidePulse maps
+ * to its own {@code OperationType} with dedicated context, ordered {@link IValidator}s,
+ * and ordered {@link IPipelineStep}s executed inside a single atomic DB transaction.
+ */
+public enum OperationType {
+    COMPLETE_SIGNUP,
+    UPDATE_RIDER_PROFILE,
+    UPDATE_RIDER_PREFERENCES,
+    ADD_PREFERENCE_OPTION,
+    CREATE_RIDE,
+    JOIN_RIDE,
+    LEAVE_RIDE
+}

@@ -1,6 +1,5 @@
 package com.ridepulse.api.repository;
 
-import com.ridepulse.api.dto.ApiDtos.RideDetailResponse;
 import com.ridepulse.api.dto.ApiDtos.RideParticipantDto;
 import com.ridepulse.api.dto.ApiDtos.RideStopDto;
 import com.ridepulse.api.dto.ApiDtos.RideSummaryDto;
@@ -18,9 +17,9 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Pure SQL data-access layer for {@code public.rides}, {@code public.ride_participants},
+ * Pure fine-grained SQL data-access layer for {@code public.rides}, {@code public.ride_participants},
  * {@code public.ride_preference_tags}, and {@code public.ride_stops}.
- * Contains zero business validation or transaction orchestration.
+ * Contains strictly database calls and row mappers — zero business validation or transaction logic.
  */
 @Repository
 public class RideRepository {
@@ -33,23 +32,6 @@ public class RideRepository {
             int orderIndex,
             Timestamp arrivalTs,
             String arrivalIso
-    ) {}
-
-    public record InsertRideGraphCommand(
-            Long creatorId,
-            String title,
-            String description,
-            String routeSummary,
-            String rideStyle,
-            Integer distanceKm,
-            Instant startTime,
-            double startLat,
-            double startLng,
-            double endLat,
-            double endLng,
-            Integer maxRiders,
-            List<Long> uniqueOptionIds,
-            List<PreparedStopRow> stops
     ) {}
 
     private final JdbcTemplate jdbcTemplate;
@@ -270,178 +252,117 @@ public class RideRepository {
         );
     }
 
-    public Optional<RideDetailResponse> insertRideGraph(InsertRideGraphCommand cmd) {
-        List<Object> params = new ArrayList<>();
-        String validOptsCte;
-        if (cmd.uniqueOptionIds().isEmpty()) {
-            validOptsCte = "select id, code from public.preference_options where false";
-        } else {
-            String optPlaceholders = String.join(
-                    ",",
-                    cmd.uniqueOptionIds().stream().map(id -> "?::bigint").toList()
-            );
-            validOptsCte = "select id, code from public.preference_options where is_active = true and id in (" + optPlaceholders + ")";
-            params.addAll(cmd.uniqueOptionIds());
-        }
-
-        params.add(cmd.creatorId());
-        params.add(cmd.title());
-        params.add(cmd.description());
-        params.add(cmd.routeSummary());
-        params.add(cmd.rideStyle());
-        params.add(cmd.distanceKm());
-        params.add(Timestamp.from(cmd.startTime()));
-        params.add(cmd.startLat());
-        params.add(cmd.startLng());
-        params.add(cmd.endLat());
-        params.add(cmd.endLng());
-        params.add(cmd.maxRiders());
-        params.add((long) cmd.uniqueOptionIds().size());
-
-        params.add(cmd.creatorId());
-
-        String insertedStopsCte;
-        if (cmd.stops().isEmpty()) {
-            insertedStopsCte = "select null::bigint as id, 0 as order_index where false";
-        } else {
-            List<String> rowTuples = new ArrayList<>(cmd.stops().size());
-            for (PreparedStopRow s : cmd.stops()) {
-                rowTuples.add("(?::text, ?::text, ?::double precision, ?::double precision, ?::integer, ?::timestamptz)");
-                params.add(s.name());
-                params.add(s.stopType());
-                params.add(s.lat());
-                params.add(s.lng());
-                params.add(s.orderIndex());
-                params.add(s.arrivalTs());
-            }
-            insertedStopsCte = """
-                    insert into public.ride_stops (ride_id, name, stop_type, lat, lng, order_index, planned_arrival)
-                    select ir.id, s.name, s.stop_type, s.lat, s.lng, s.order_index, s.planned_arrival
-                    from inserted_ride ir
-                    cross join (values %s) as s(name, stop_type, lat, lng, order_index, planned_arrival)
-                    returning id, order_index
-                    """.formatted(String.join(",", rowTuples));
-        }
-
-        params.add(cmd.creatorId());
-
-        String sql = """
-                with valid_opts as (
-                    %s
-                ),
-                inserted_ride as (
-                    insert into public.rides (
-                        creator_id, title, description, route_summary, ride_style,
-                        distance_km, start_time, start_lat, start_lng, end_lat, end_lng,
-                        max_riders, status
-                    )
-                    select ?::bigint, ?::text, ?::text, ?::text, ?::text,
-                           ?::integer, ?::timestamptz,
-                           ?::double precision, ?::double precision,
-                           ?::double precision, ?::double precision,
-                           ?::integer, 'planned'
-                    where (select count(*) from valid_opts) = ?::bigint
-                    returning id
-                ),
-                inserted_host as (
-                    insert into public.ride_participants (ride_id, rider_id, role, status)
-                    select id, ?::bigint, 'host', 'joined'
-                    from inserted_ride
-                    returning ride_id, joined_at
-                ),
-                inserted_tags as (
-                    insert into public.ride_preference_tags (ride_id, option_id)
-                    select ir.id, vo.id
-                    from inserted_ride ir
-                    cross join valid_opts vo
-                    on conflict do nothing
-                ),
-                inserted_stops as (
-                    %s
+    public Long insertRide(
+            Long creatorId,
+            String title,
+            String description,
+            String routeSummary,
+            String rideStyle,
+            Integer distanceKm,
+            Instant startTime,
+            double startLat,
+            double startLng,
+            double endLat,
+            double endLng,
+            Integer maxRiders
+    ) {
+        return jdbcTemplate.queryForObject(
+                """
+                insert into public.rides (
+                    creator_id, title, description, route_summary, ride_style,
+                    distance_km, start_time, start_lat, start_lng, end_lat, end_lng,
+                    max_riders, status
                 )
-                select ir.id as ride_id,
-                       ih.joined_at as host_joined_at,
-                       rd.username,
-                       rd.display_name,
-                       rd.avatar_url,
-                       rd.bike_model,
-                       (select coalesce(string_agg(code, ',' order by code), '') from valid_opts) as tag_codes,
-                       (select coalesce(string_agg(id::text, ',' order by order_index), '') from inserted_stops) as stop_ids
-                from inserted_ride ir
-                join inserted_host ih on ih.ride_id = ir.id
-                join public.riders rd on rd.id = ?::bigint
-                """.formatted(validOptsCte, insertedStopsCte);
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned')
+                returning id
+                """,
+                Long.class,
+                creatorId,
+                title,
+                description,
+                routeSummary,
+                rideStyle,
+                distanceKm,
+                Timestamp.from(startTime),
+                startLat,
+                startLng,
+                endLat,
+                endLng,
+                maxRiders
+        );
+    }
 
-        List<RideDetailResponse> rows = jdbcTemplate.query(
+    public String insertHostParticipantReturningJoinedAt(Long rideId, Long hostRiderId) {
+        Timestamp ts = jdbcTemplate.queryForObject(
+                """
+                insert into public.ride_participants (ride_id, rider_id, role, status)
+                values (?, ?, 'host', 'joined')
+                returning joined_at
+                """,
+                Timestamp.class,
+                rideId,
+                hostRiderId
+        );
+        return ts != null ? ts.toInstant().toString() : Instant.now().toString();
+    }
+
+    public void insertRideTagsBatch(Long rideId, List<Long> optionIds) {
+        if (optionIds == null || optionIds.isEmpty()) {
+            return;
+        }
+        List<String> tuples = new ArrayList<>(optionIds.size());
+        List<Object> params = new ArrayList<>(optionIds.size() * 2);
+        for (Long optionId : optionIds) {
+            tuples.add("(?, ?)");
+            params.add(rideId);
+            params.add(optionId);
+        }
+        String sql = "insert into public.ride_preference_tags (ride_id, option_id) values "
+                + String.join(",", tuples)
+                + " on conflict do nothing";
+        jdbcTemplate.update(sql, params.toArray());
+    }
+
+    public List<RideStopDto> insertRideStopsBatch(Long rideId, List<PreparedStopRow> stops) {
+        if (stops == null || stops.isEmpty()) {
+            return List.of();
+        }
+        List<String> tuples = new ArrayList<>(stops.size());
+        List<Object> params = new ArrayList<>(stops.size() * 7);
+        for (PreparedStopRow stop : stops) {
+            tuples.add("(?, ?, ?, ?, ?, ?, ?)");
+            params.add(rideId);
+            params.add(stop.name());
+            params.add(stop.stopType());
+            params.add(stop.lat());
+            params.add(stop.lng());
+            params.add(stop.orderIndex());
+            params.add(stop.arrivalTs());
+        }
+        String sql = """
+                insert into public.ride_stops (
+                    ride_id, name, stop_type, lat, lng, order_index, planned_arrival
+                )
+                values %s
+                returning id, name, stop_type, lat, lng, order_index, planned_arrival
+                """.formatted(String.join(",", tuples));
+
+        return jdbcTemplate.query(
                 sql,
                 (rs, rowNum) -> {
-                    long newRideId = rs.getLong("ride_id");
-                    String hostUsername = rs.getString("username");
-                    String hostDisplayName = rs.getString("display_name");
-                    String hostAvatarUrl = rs.getString("avatar_url");
-                    String hostBikeModel = rs.getString("bike_model");
-                    String hostJoinedAt = rs.getTimestamp("host_joined_at").toInstant().toString();
-
-                    String rawTags = rs.getString("tag_codes");
-                    List<String> tagList = (rawTags == null || rawTags.isEmpty())
-                            ? List.of()
-                            : List.of(rawTags.split(","));
-
-                    String rawStopIds = rs.getString("stop_ids");
-                    String[] stopIdParts = (rawStopIds == null || rawStopIds.isEmpty())
-                            ? new String[0]
-                            : rawStopIds.split(",");
-
-                    List<RideStopDto> stopDtos = new ArrayList<>(cmd.stops().size());
-                    for (int i = 0; i < cmd.stops().size(); i++) {
-                        PreparedStopRow ps = cmd.stops().get(i);
-                        long stopId = i < stopIdParts.length ? Long.parseLong(stopIdParts[i]) : (i + 1L);
-                        stopDtos.add(new RideStopDto(
-                                stopId,
-                                ps.name(),
-                                ps.stopType(),
-                                ps.lat(),
-                                ps.lng(),
-                                ps.orderIndex(),
-                                ps.arrivalIso()
-                        ));
-                    }
-
-                    RideSummaryDto summary = new RideSummaryDto(
-                            newRideId,
-                            cmd.creatorId(),
-                            hostUsername,
-                            hostAvatarUrl,
-                            cmd.title(),
-                            cmd.description(),
-                            cmd.routeSummary(),
-                            cmd.rideStyle(),
-                            cmd.distanceKm(),
-                            cmd.maxRiders(),
-                            1,
-                            stopDtos.size(),
-                            true,
-                            "planned",
-                            cmd.startTime().toString(),
-                            tagList
+                    Timestamp arrival = rs.getTimestamp("planned_arrival");
+                    return new RideStopDto(
+                            rs.getLong("id"),
+                            rs.getString("name"),
+                            rs.getString("stop_type"),
+                            rs.getDouble("lat"),
+                            rs.getDouble("lng"),
+                            rs.getInt("order_index"),
+                            arrival != null ? arrival.toInstant().toString() : null
                     );
-
-                    RideParticipantDto hostParticipant = new RideParticipantDto(
-                            cmd.creatorId(),
-                            hostUsername,
-                            hostDisplayName,
-                            hostAvatarUrl,
-                            hostBikeModel,
-                            "host",
-                            hostJoinedAt
-                    );
-
-                    return new RideDetailResponse(summary, List.of(hostParticipant), stopDtos);
                 },
                 params.toArray()
         );
-
-        return rows.stream().findFirst();
     }
 
     public void upsertParticipantJoined(Long rideId, Long riderId, String role) {

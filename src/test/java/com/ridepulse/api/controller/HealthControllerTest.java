@@ -1,9 +1,6 @@
 package com.ridepulse.api.controller;
 
-import com.ridepulse.api.pipeline.PipelineExecutor;
-import com.ridepulse.api.pipeline.RecordingTransactionManager;
 import com.ridepulse.api.repository.HealthRepository;
-import com.ridepulse.api.security.AuthResolver;
 import com.ridepulse.api.service.HealthService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,14 +15,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(HealthController.class)
-@Import({HealthService.class, PipelineExecutor.class, RecordingTransactionManager.class})
+@Import(HealthService.class)
 class HealthControllerTest {
 
     @Autowired
     private MockMvc mockMvc;
-
-    @MockitoBean
-    private AuthResolver authResolver;
 
     @MockitoBean
     private HealthRepository healthRepository;

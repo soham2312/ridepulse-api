@@ -3,11 +3,12 @@ package com.ridepulse.api.controller;
 import com.ridepulse.api.dto.ApiDtos.GoogleUserInfo;
 import com.ridepulse.api.dto.ApiDtos.RiderPreferenceDto;
 import com.ridepulse.api.dto.ApiDtos.RiderSummaryDto;
-import com.ridepulse.api.pipeline.PipelineExecutor;
-import com.ridepulse.api.pipeline.RecordingTransactionManager;
+import com.ridepulse.api.pipeline.auth.CompleteSignupPipelineConfig;
+import com.ridepulse.api.pipeline.core.RecordingTransactionManager;
+import com.ridepulse.api.pipeline.core.TransactionalWritePipeline;
+import com.ridepulse.api.pipeline.core.ValidatorFactory;
 import com.ridepulse.api.repository.PreferenceRepository;
 import com.ridepulse.api.repository.RiderRepository;
-import com.ridepulse.api.security.AuthResolver;
 import com.ridepulse.api.security.GoogleTokenVerifier;
 import com.ridepulse.api.security.JwtService;
 import com.ridepulse.api.service.AuthService;
@@ -30,14 +31,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(AuthController.class)
-@Import({AuthService.class, PipelineExecutor.class, RecordingTransactionManager.class})
+@Import({
+        AuthService.class,
+        TransactionalWritePipeline.class,
+        ValidatorFactory.class,
+        CompleteSignupPipelineConfig.class,
+        RecordingTransactionManager.class
+})
 class AuthControllerTest {
 
     @Autowired
     private MockMvc mockMvc;
-
-    @MockitoBean
-    private AuthResolver authResolver;
 
     @MockitoBean
     private GoogleTokenVerifier googleTokenVerifier;
@@ -98,7 +102,7 @@ class AuthControllerTest {
     }
 
     @Test
-    void completeSignupCreatesAccountWithAutoIncrementIdAndIssuesAccessToken() throws Exception {
+    void completeSignupRunsTransactionalPipelineWithValidatorsAndIssuesAccessToken() throws Exception {
         Long riderId = 15L;
         Long optId = 102L;
         GoogleUserInfo googleUser = new GoogleUserInfo("sub-new-1", "Soham", "https://example.com/pic.png");

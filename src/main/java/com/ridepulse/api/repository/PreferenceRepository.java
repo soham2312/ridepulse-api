@@ -86,6 +86,18 @@ public class PreferenceRepository {
         return validCount == null ? 0 : validCount;
     }
 
+    public List<String> findActiveOptionCodesByIds(List<Long> uniqueIds) {
+        if (uniqueIds == null || uniqueIds.isEmpty()) {
+            return List.of();
+        }
+        String placeholders = String.join(",", uniqueIds.stream().map(id -> "?").toList());
+        return jdbcTemplate.query(
+                "select code from public.preference_options where is_active = true and id in (" + placeholders + ") order by code",
+                (rs, rowNum) -> rs.getString("code"),
+                uniqueIds.toArray()
+        );
+    }
+
     public Optional<Long> findActiveCategoryIdByCode(String categoryCode) {
         return jdbcTemplate.query(
                 "select id from public.preference_categories where code = ? and is_active = true",
