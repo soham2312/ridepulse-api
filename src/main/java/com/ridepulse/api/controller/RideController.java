@@ -3,12 +3,14 @@ package com.ridepulse.api.controller;
 import com.ridepulse.api.dto.ApiDtos.CreateRideRequest;
 import com.ridepulse.api.dto.ApiDtos.RideDetailResponse;
 import com.ridepulse.api.dto.ApiDtos.RideSummaryDto;
+import com.ridepulse.api.dto.ApiDtos.UpdateRideRequest;
 import com.ridepulse.api.pipeline.core.OperationType;
 import com.ridepulse.api.pipeline.core.WriteOperation;
 import com.ridepulse.api.pipeline.core.WritePipelineOrchestrator;
 import com.ridepulse.api.pipeline.ride.create.CreateRideCommand;
 import com.ridepulse.api.pipeline.ride.join.JoinRideCommand;
 import com.ridepulse.api.pipeline.ride.leave.LeaveRideCommand;
+import com.ridepulse.api.pipeline.ride.update.UpdateRideCommand;
 import com.ridepulse.api.service.RideService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -16,6 +18,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -67,6 +70,20 @@ public class RideController {
                 new CreateRideCommand(authHeader, request)
         );
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
+    }
+
+    @PutMapping("/{rideId}")
+    @WriteOperation(OperationType.UPDATE_RIDE)
+    public ResponseEntity<RideDetailResponse> updateRide(
+            @PathVariable Long rideId,
+            @RequestHeader(value = "Authorization", required = false) String authHeader,
+            @RequestBody UpdateRideRequest request
+    ) {
+        RideDetailResponse updated = writePipeline.execute(
+                OperationType.UPDATE_RIDE,
+                new UpdateRideCommand(authHeader, rideId, request)
+        );
+        return ResponseEntity.ok(updated);
     }
 
     @PostMapping("/{rideId}/join")

@@ -21,6 +21,7 @@ public final class CreateRideContext extends BasePipelineContext<RideDetailRespo
     private String trimmedDescription;
     private String trimmedRouteSummary;
     private String rawStartTime;
+    private String trimmedHostPhone;
     private List<Long> uniqueOptionIds = List.of();
 
     // Fetched in FetchDataStep
@@ -59,6 +60,9 @@ public final class CreateRideContext extends BasePipelineContext<RideDetailRespo
 
     public String rawStartTime() { return rawStartTime; }
     public void setRawStartTime(String rawStartTime) { this.rawStartTime = rawStartTime; }
+
+    public String trimmedHostPhone() { return trimmedHostPhone; }
+    public void setTrimmedHostPhone(String trimmedHostPhone) { this.trimmedHostPhone = trimmedHostPhone; }
 
     public List<Long> uniqueOptionIds() { return uniqueOptionIds; }
     public void setUniqueOptionIds(List<Long> uniqueOptionIds) { this.uniqueOptionIds = uniqueOptionIds; }

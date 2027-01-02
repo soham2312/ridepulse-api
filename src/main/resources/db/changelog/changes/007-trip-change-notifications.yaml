@@ -1,0 +1,89 @@
+databaseChangeLog:
+  - changeSet:
+      id: 019-add-trip-change-events-and-notifications
+      author: ridepulse
+      changes:
+        - sql:
+            sql: |
+              -- 1. Add optional privacy-gated host contact phone and completion timestamp (for 24h cleanup grace window)
+              alter table public.rides
+                  add column if not exists host_phone text,
+                  add column if not exists completed_at timestamptz;
+
+              -- Backfill completed_at for previously seeded completed rides
+              update public.rides
+              set completed_at = start_time
+              where status = 'completed'
+                and completed_at is null;
+
+              -- Partial index supporting the hourly 24h post-completion cleanup sweep
+              create index if not exists idx_rides_completed_cleanup
+                  on public.rides (completed_at)
+                  where status = 'completed';
+
+              -- 2. Host-authored trip change / cancellation events (1 row per host edit)
+              create table public.ride_change_events (
+                  id bigint generated always as identity primary key,
+                  ride_id bigint not null references public.rides(id) on delete cascade,
+                  actor_rider_id bigint not null references public.riders(id) on delete cascade,
+                  change_type text not null default 'TRIP_UPDATED'
+                      check (change_type in ('TRIP_UPDATED', 'TRIP_CANCELLED')),
+                  host_note text,
+                  changes_json jsonb not null default '[]'::jsonb,
+                  created_at timestamptz not null default now()
+              );
+
+              create index idx_ride_change_events_ride_created
+                  on public.ride_change_events (ride_id, created_at desc, id desc);
+
+              create index idx_ride_change_events_actor
+                  on public.ride_change_events (actor_rider_id);
+
+              -- 3. Per-recipient fanned-out notifications (1 row per joined rider + callback alerts back to host)
+              create table public.notifications (
+                  id bigint generated always as identity primary key,
+                  recipient_rider_id bigint not null references public.riders(id) on delete cascade,
+                  actor_rider_id bigint not null references public.riders(id) on delete cascade,
+                  ride_id bigint not null references public.rides(id) on delete cascade,
+                  change_event_id bigint references public.ride_change_events(id) on delete cascade,
+                  type text not null
+                      check (type in ('TRIP_UPDATED', 'TRIP_CANCELLED', 'CALLBACK_REQUESTED')),
+                  title text not null,
+                  message text not null,
+                  agreement_status text not null default 'NONE'
+                      check (agreement_status in ('NONE', 'PENDING', 'AGREED', 'CALLBACK_REQUESTED')),
+                  callback_phone text,
+                  callback_note text,
+                  is_read boolean not null default false,
+                  created_at timestamptz not null default now(),
+                  responded_at timestamptz
+              );
+
+              -- Primary inbox query index (newest notifications per rider)
+              create index idx_notifications_recipient_created
+                  on public.notifications (recipient_rider_id, created_at desc, id desc);
+
+              -- Partial index for fast unread & pending-agreement badge counts
+              create index idx_notifications_recipient_attention
+                  on public.notifications (recipient_rider_id)
+                  where is_read = false or agreement_status = 'PENDING';
+
+              -- Foreign-key & roll-call aggregation indexes
+              create index idx_notifications_change_event_agreement
+                  on public.notifications (change_event_id, agreement_status)
+                  where change_event_id is not null;
+
+              create index idx_notifications_ride_id
+                  on public.notifications (ride_id);
+
+              create index idx_notifications_actor_id
+                  on public.notifications (actor_rider_id);
+      rollback:
+        - sql:
+            sql: |
+              drop table if exists public.notifications cascade;
+              drop table if exists public.ride_change_events cascade;
+              drop index if exists public.idx_rides_completed_cleanup;
+              alter table public.rides
+                  drop column if exists completed_at,
+                  drop column if exists host_phone;
