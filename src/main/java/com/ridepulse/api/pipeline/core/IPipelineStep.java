@@ -1,10 +1,16 @@
 package com.ridepulse.api.pipeline.core;
 
+import java.util.Set;
+
 /**
- * Single focused step in a write pipeline.
- * Steps are composed in explicit order inside each {@link IWritePipeline#steps()}.
+ * Single focused, ordered step in a transactional write pipeline.
+ * Discovered and sorted by {@link PipelineStepFactory} per {@link OperationType}.
  */
-@FunctionalInterface
 public interface IPipelineStep<C extends BasePipelineContext<?>> {
+
+    Set<OperationType> supportedOperations();
+
+    int order();
+
     void execute(C context);
 }

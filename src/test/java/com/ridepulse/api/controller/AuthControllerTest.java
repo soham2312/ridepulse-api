@@ -3,10 +3,16 @@ package com.ridepulse.api.controller;
 import com.ridepulse.api.dto.ApiDtos.GoogleUserInfo;
 import com.ridepulse.api.dto.ApiDtos.RiderPreferenceDto;
 import com.ridepulse.api.dto.ApiDtos.RiderSummaryDto;
-import com.ridepulse.api.pipeline.auth.signup.CompleteSignupPipeline;
-import com.ridepulse.api.pipeline.auth.signup.CompleteSignupValidators;
+import com.ridepulse.api.pipeline.auth.signup.CompleteSignupContextFactory;
+import com.ridepulse.api.pipeline.auth.signup.step.AssembleSignupSessionStep;
+import com.ridepulse.api.pipeline.auth.signup.step.BuildSignupContextStep;
+import com.ridepulse.api.pipeline.auth.signup.step.CalculateSignupProfileStep;
+import com.ridepulse.api.pipeline.auth.signup.step.ReadSignupDataStep;
+import com.ridepulse.api.pipeline.auth.signup.step.WriteSignupPreferencesStep;
+import com.ridepulse.api.pipeline.auth.signup.step.WriteSignupRiderStep;
+import com.ridepulse.api.pipeline.core.ExecuteValidatorsStep;
+import com.ridepulse.api.pipeline.core.PipelineStepFactory;
 import com.ridepulse.api.pipeline.core.RecordingTransactionManager;
-import com.ridepulse.api.pipeline.core.ValidationStep;
 import com.ridepulse.api.pipeline.core.ValidatorFactory;
 import com.ridepulse.api.pipeline.core.WritePipelineOrchestrator;
 import com.ridepulse.api.repository.PreferenceRepository;
@@ -14,6 +20,10 @@ import com.ridepulse.api.repository.RiderRepository;
 import com.ridepulse.api.security.GoogleTokenVerifier;
 import com.ridepulse.api.security.JwtService;
 import com.ridepulse.api.service.AuthService;
+import com.ridepulse.api.validator.auth.signup.SignupAvatarValidator;
+import com.ridepulse.api.validator.auth.signup.SignupPreferencesValidator;
+import com.ridepulse.api.validator.auth.signup.SignupUsernameFormatValidator;
+import com.ridepulse.api.validator.auth.signup.SignupUsernameUniqueValidator;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -36,10 +46,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import({
         AuthService.class,
         WritePipelineOrchestrator.class,
+        PipelineStepFactory.class,
         ValidatorFactory.class,
-        ValidationStep.class,
-        CompleteSignupPipeline.class,
-        CompleteSignupValidators.class,
+        ExecuteValidatorsStep.class,
+        CompleteSignupContextFactory.class,
+        BuildSignupContextStep.class,
+        ReadSignupDataStep.class,
+        CalculateSignupProfileStep.class,
+        WriteSignupRiderStep.class,
+        WriteSignupPreferencesStep.class,
+        AssembleSignupSessionStep.class,
+        SignupUsernameFormatValidator.class,
+        SignupAvatarValidator.class,
+        SignupPreferencesValidator.class,
+        SignupUsernameUniqueValidator.class,
         RecordingTransactionManager.class
 })
 class AuthControllerTest {
@@ -106,7 +126,7 @@ class AuthControllerTest {
     }
 
     @Test
-    void completeSignupRunsTransactionalPipelineWithValidatorsAndIssuesAccessToken() throws Exception {
+    void completeSignupRunsOrderedPipelineWithValidatorFactoryAndIssuesAccessToken() throws Exception {
         Long riderId = 15L;
         Long optId = 102L;
         GoogleUserInfo googleUser = new GoogleUserInfo("sub-new-1", "Soham", "https://example.com/pic.png");

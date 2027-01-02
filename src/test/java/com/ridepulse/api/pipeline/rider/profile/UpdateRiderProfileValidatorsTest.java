@@ -5,10 +5,10 @@ import com.ridepulse.api.dto.ApiDtos.UpdateRiderRequest;
 import com.ridepulse.api.pipeline.core.IValidator;
 import com.ridepulse.api.pipeline.core.OperationType;
 import com.ridepulse.api.pipeline.core.ValidatorFactory;
-import com.ridepulse.api.pipeline.rider.profile.validator.ProfileAvatarValidator;
-import com.ridepulse.api.pipeline.rider.profile.validator.ProfileRiderExistsValidator;
-import com.ridepulse.api.pipeline.rider.profile.validator.ProfileUsernameFormatValidator;
-import com.ridepulse.api.pipeline.rider.profile.validator.ProfileUsernameUniqueValidator;
+import com.ridepulse.api.validator.rider.profile.ProfileAvatarValidator;
+import com.ridepulse.api.validator.rider.profile.ProfileRiderExistsValidator;
+import com.ridepulse.api.validator.rider.profile.ProfileUsernameFormatValidator;
+import com.ridepulse.api.validator.rider.profile.ProfileUsernameUniqueValidator;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.server.ResponseStatusException;
 

@@ -13,34 +13,37 @@ import java.util.Map;
 
 /**
  * Central transactional orchestrator invoked by REST controllers for every {@link WriteOperation}.
- * Looks up the {@link IWritePipeline} registered for the {@link OperationType}, creates the initial
- * {@link BasePipelineContext}, and executes all declared steps in order inside a single atomic
- * database transaction. Any exception rolls back every write across all tables.
+ * Creates the initial context via {@link IContextFactory}, resolves all ordered {@link IPipelineStep}s
+ * via {@link PipelineStepFactory}, and executes them inside a single atomic database transaction.
+ * Any exception rolls back every write across all tables.
  */
 @Service
 public class WritePipelineOrchestrator {
 
     private static final Logger log = LoggerFactory.getLogger(WritePipelineOrchestrator.class);
 
-    private final Map<OperationType, IWritePipeline<?, ?, ?>> pipelineRegistry;
+    private final Map<OperationType, IContextFactory<?, ?>> contextFactoryRegistry;
+    private final PipelineStepFactory stepFactory;
     private final TransactionTemplate writeTransactionTemplate;
 
     public WritePipelineOrchestrator(
-            List<IWritePipeline<?, ?, ?>> pipelines,
+            List<IContextFactory<?, ?>> contextFactories,
+            PipelineStepFactory stepFactory,
             PlatformTransactionManager transactionManager
     ) {
-        Map<OperationType, IWritePipeline<?, ?, ?>> map = new EnumMap<>(OperationType.class);
-        if (pipelines != null) {
-            for (IWritePipeline<?, ?, ?> pipeline : pipelines) {
-                IWritePipeline<?, ?, ?> duplicate = map.put(pipeline.operationType(), pipeline);
+        Map<OperationType, IContextFactory<?, ?>> map = new EnumMap<>(OperationType.class);
+        if (contextFactories != null) {
+            for (IContextFactory<?, ?> factory : contextFactories) {
+                IContextFactory<?, ?> duplicate = map.put(factory.operationType(), factory);
                 if (duplicate != null) {
                     throw new IllegalStateException(
-                            "Duplicate write pipeline registered for operation: " + pipeline.operationType()
+                            "Duplicate context factory registered for operation: " + factory.operationType()
                     );
                 }
             }
         }
-        this.pipelineRegistry = map;
+        this.contextFactoryRegistry = map;
+        this.stepFactory = stepFactory;
 
         TransactionTemplate tpl = new TransactionTemplate(transactionManager);
         tpl.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
@@ -53,23 +56,29 @@ public class WritePipelineOrchestrator {
             OperationType operationType,
             CMD command
     ) {
-        IWritePipeline<CMD, CTX, RES> pipeline =
-                (IWritePipeline<CMD, CTX, RES>) pipelineRegistry.get(operationType);
-        if (pipeline == null) {
-            throw new IllegalStateException("No write pipeline registered for operation: " + operationType);
+        IContextFactory<CMD, CTX> contextFactory =
+                (IContextFactory<CMD, CTX>) contextFactoryRegistry.get(operationType);
+        if (contextFactory == null) {
+            throw new IllegalStateException("No context factory registered for operation: " + operationType);
+        }
+
+        List<IPipelineStep<CTX>> steps = stepFactory.<CTX>getSteps(operationType);
+        if (steps.isEmpty()) {
+            throw new IllegalStateException("No pipeline steps registered for operation: " + operationType);
         }
 
         long startedNs = System.nanoTime();
         return writeTransactionTemplate.execute(status -> {
-            CTX context = pipeline.initContext(command);
+            CTX context = contextFactory.create(command);
             try {
-                for (IPipelineStep<CTX> step : pipeline.steps()) {
+                for (IPipelineStep<CTX> step : steps) {
                     step.execute(context);
                 }
                 long elapsedMs = (System.nanoTime() - startedNs) / 1_000_000L;
                 log.debug(
-                        "Write pipeline [{}] committed for rider={} in {} ms",
+                        "Write pipeline [{}] committed ({} steps) for rider={} in {} ms",
                         operationType,
+                        steps.size(),
                         context.callerRiderId(),
                         elapsedMs
                 );
