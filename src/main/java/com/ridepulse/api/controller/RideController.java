@@ -3,8 +3,7 @@ package com.ridepulse.api.controller;
 import com.ridepulse.api.dto.ApiDtos.CreateRideRequest;
 import com.ridepulse.api.dto.ApiDtos.RideDetailResponse;
 import com.ridepulse.api.dto.ApiDtos.RideSummaryDto;
-import com.ridepulse.api.repository.RidePulseRepository;
-import com.ridepulse.api.security.AuthResolver;
+import com.ridepulse.api.service.RideService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -23,12 +22,10 @@ import java.util.List;
 @RequestMapping("/api/rides")
 public class RideController {
 
-    private final RidePulseRepository repository;
-    private final AuthResolver authResolver;
+    private final RideService rideService;
 
-    public RideController(RidePulseRepository repository, AuthResolver authResolver) {
-        this.repository = repository;
-        this.authResolver = authResolver;
+    public RideController(RideService rideService) {
+        this.rideService = rideService;
     }
 
     @GetMapping
@@ -37,8 +34,7 @@ public class RideController {
             @RequestParam(required = false) String optionCode,
             @RequestHeader(value = "Authorization", required = false) String authHeader
     ) {
-        Long viewerRiderId = authResolver.optionalRiderId(authHeader);
-        return ResponseEntity.ok(repository.findRides(status, optionCode, viewerRiderId));
+        return ResponseEntity.ok(rideService.listRides(status, optionCode, authHeader));
     }
 
     @GetMapping("/{rideId}")
@@ -46,8 +42,7 @@ public class RideController {
             @PathVariable Long rideId,
             @RequestHeader(value = "Authorization", required = false) String authHeader
     ) {
-        Long viewerRiderId = authResolver.optionalRiderId(authHeader);
-        return ResponseEntity.ok(repository.getRideDetail(rideId, viewerRiderId));
+        return ResponseEntity.ok(rideService.getRideDetail(rideId, authHeader));
     }
 
     @PostMapping
@@ -55,8 +50,7 @@ public class RideController {
             @RequestHeader(value = "Authorization", required = false) String authHeader,
             @RequestBody CreateRideRequest request
     ) {
-        Long creatorId = authResolver.requireRiderId(authHeader);
-        RideDetailResponse created = repository.createRide(creatorId, request);
+        RideDetailResponse created = rideService.createRide(authHeader, request);
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
@@ -65,8 +59,7 @@ public class RideController {
             @PathVariable Long rideId,
             @RequestHeader(value = "Authorization", required = false) String authHeader
     ) {
-        Long riderId = authResolver.requireRiderId(authHeader);
-        return ResponseEntity.ok(repository.joinRide(rideId, riderId));
+        return ResponseEntity.ok(rideService.joinRide(rideId, authHeader));
     }
 
     @DeleteMapping("/{rideId}/join")
@@ -74,7 +67,6 @@ public class RideController {
             @PathVariable Long rideId,
             @RequestHeader(value = "Authorization", required = false) String authHeader
     ) {
-        Long riderId = authResolver.requireRiderId(authHeader);
-        return ResponseEntity.ok(repository.leaveRide(rideId, riderId));
+        return ResponseEntity.ok(rideService.leaveRide(rideId, authHeader));
     }
 }

@@ -2,14 +2,19 @@ package com.ridepulse.api.controller;
 
 import com.ridepulse.api.dto.ApiDtos.GoogleUserInfo;
 import com.ridepulse.api.dto.ApiDtos.RiderPreferenceDto;
-import com.ridepulse.api.dto.ApiDtos.RiderProfileResponse;
 import com.ridepulse.api.dto.ApiDtos.RiderSummaryDto;
-import com.ridepulse.api.repository.RidePulseRepository;
+import com.ridepulse.api.pipeline.PipelineExecutor;
+import com.ridepulse.api.pipeline.RecordingTransactionManager;
+import com.ridepulse.api.repository.PreferenceRepository;
+import com.ridepulse.api.repository.RiderRepository;
+import com.ridepulse.api.security.AuthResolver;
 import com.ridepulse.api.security.GoogleTokenVerifier;
 import com.ridepulse.api.security.JwtService;
+import com.ridepulse.api.service.AuthService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -25,16 +30,23 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(AuthController.class)
+@Import({AuthService.class, PipelineExecutor.class, RecordingTransactionManager.class})
 class AuthControllerTest {
 
     @Autowired
     private MockMvc mockMvc;
 
     @MockitoBean
+    private AuthResolver authResolver;
+
+    @MockitoBean
     private GoogleTokenVerifier googleTokenVerifier;
 
     @MockitoBean
-    private RidePulseRepository repository;
+    private RiderRepository riderRepository;
+
+    @MockitoBean
+    private PreferenceRepository preferenceRepository;
 
     @MockitoBean
     private JwtService jwtService;
@@ -43,7 +55,7 @@ class AuthControllerTest {
     void googleLoginReturnsOnboardingRequiredForNewUserWithoutCreatingDbRow() throws Exception {
         GoogleUserInfo googleUser = new GoogleUserInfo("sub-new-1", "Soham Rider", "https://example.com/pic.png");
         when(googleTokenVerifier.verify(null, "ya29.access")).thenReturn(googleUser);
-        when(repository.findRiderByGoogleSub("sub-new-1")).thenReturn(Optional.empty());
+        when(riderRepository.findByGoogleSub("sub-new-1")).thenReturn(Optional.empty());
         when(jwtService.createOnboardingToken(any())).thenReturn("onboarding.jwt.token");
 
         mockMvc.perform(post("/api/auth/google")
@@ -71,8 +83,8 @@ class AuthControllerTest {
         );
 
         when(googleTokenVerifier.verify(null, "ya29.existing")).thenReturn(googleUser);
-        when(repository.findRiderByGoogleSub("sub-existing")).thenReturn(Optional.of(summary));
-        when(repository.findRiderPreferences(riderId)).thenReturn(List.of());
+        when(riderRepository.findByGoogleSub("sub-existing")).thenReturn(Optional.of(summary));
+        when(riderRepository.findRiderPreferences(riderId)).thenReturn(List.of());
         when(jwtService.createToken(riderId, "soham_rides")).thenReturn("access.jwt.token");
 
         mockMvc.perform(post("/api/auth/google")
@@ -90,26 +102,33 @@ class AuthControllerTest {
         Long riderId = 15L;
         Long optId = 102L;
         GoogleUserInfo googleUser = new GoogleUserInfo("sub-new-1", "Soham", "https://example.com/pic.png");
-        RiderProfileResponse created = new RiderProfileResponse(
+        RiderSummaryDto createdSummary = new RiderSummaryDto(
                 riderId,
                 "soham_adv",
                 "Soham",
                 "data:image/svg+xml;utf8,<svg/>",
                 "Himalayan 450",
                 true,
-                "2027-01-02T00:00:00Z",
-                List.of(new RiderPreferenceDto("terrain", "Terrain", optId, "ghats", "Ghats & Hairpins"))
+                "2027-01-02T00:00:00Z"
+        );
+        List<RiderPreferenceDto> prefs = List.of(
+                new RiderPreferenceDto("terrain", "Terrain", optId, "ghats", "Ghats & Hairpins")
         );
 
         when(jwtService.verifyOnboardingToken("onboarding.jwt")).thenReturn(googleUser);
-        when(repository.createOrCompleteRiderAccount(
+        when(preferenceRepository.countActiveOptionsByIds(List.of(optId))).thenReturn(1);
+        when(riderRepository.findByGoogleSub("sub-new-1")).thenReturn(Optional.empty());
+        when(riderRepository.existsByUsernameIgnoreCase("soham_adv")).thenReturn(false);
+        when(riderRepository.insertRider(
                 eq("sub-new-1"),
                 eq("soham_adv"),
                 eq("Soham"),
                 eq("data:image/svg+xml;utf8,<svg/>"),
                 eq("Himalayan 450"),
-                eq(List.of(optId))
-        )).thenReturn(created);
+                eq(true)
+        )).thenReturn(riderId);
+        when(riderRepository.findById(riderId)).thenReturn(Optional.of(createdSummary));
+        when(riderRepository.findRiderPreferences(riderId)).thenReturn(prefs);
         when(jwtService.createToken(riderId, "soham_adv")).thenReturn("new.access.jwt");
 
         String body = """

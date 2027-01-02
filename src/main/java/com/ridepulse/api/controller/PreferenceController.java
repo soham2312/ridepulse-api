@@ -3,8 +3,8 @@ package com.ridepulse.api.controller;
 import com.ridepulse.api.dto.ApiDtos.CreateOptionRequest;
 import com.ridepulse.api.dto.ApiDtos.PreferenceCatalogResponse;
 import com.ridepulse.api.dto.ApiDtos.PreferenceOptionDto;
-import com.ridepulse.api.repository.RidePulseRepository;
-import com.ridepulse.api.security.AuthResolver;
+import com.ridepulse.api.service.PreferenceService;
+import com.ridepulse.api.service.PreferenceService.CreateOptionOutcome;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -19,17 +19,15 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/preferences")
 public class PreferenceController {
 
-    private final RidePulseRepository repository;
-    private final AuthResolver authResolver;
+    private final PreferenceService preferenceService;
 
-    public PreferenceController(RidePulseRepository repository, AuthResolver authResolver) {
-        this.repository = repository;
-        this.authResolver = authResolver;
+    public PreferenceController(PreferenceService preferenceService) {
+        this.preferenceService = preferenceService;
     }
 
     @GetMapping
     public ResponseEntity<PreferenceCatalogResponse> getCatalog() {
-        return ResponseEntity.ok(new PreferenceCatalogResponse(repository.findPreferenceCatalog()));
+        return ResponseEntity.ok(preferenceService.getCatalog());
     }
 
     @PostMapping("/{categoryCode}/options")
@@ -38,13 +36,7 @@ public class PreferenceController {
             @PathVariable String categoryCode,
             @RequestBody CreateOptionRequest request
     ) {
-        Long riderId = authResolver.requireRiderId(authHeader);
-        if (request.name() == null || request.name().isBlank()) {
-            throw new IllegalArgumentException("Option name is required");
-        }
-        RidePulseRepository.CreateOptionResult result = repository.createOrGetOption(
-                categoryCode, request.name(), request.description(), riderId
-        );
+        CreateOptionOutcome result = preferenceService.addOption(authHeader, categoryCode, request);
         return ResponseEntity
                 .status(result.created() ? HttpStatus.CREATED : HttpStatus.OK)
                 .body(result.option());

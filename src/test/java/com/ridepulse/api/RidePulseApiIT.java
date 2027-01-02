@@ -504,4 +504,81 @@ class RidePulseApiIT {
         );
         assertEquals(HttpStatus.NOT_FOUND, missingRes.getStatusCode());
     }
+
+    @Test
+    @Order(11)
+    void writePipelineRollsBackAtomicallyAcrossTablesWhenValidationOrOptionFails() {
+        HttpHeaders hostHeaders = new HttpHeaders();
+        hostHeaders.setBearerAuth(accessJwt);
+
+        // Snapshot current preference count and ride count before failed writes
+        RiderProfileResponse beforeMe = restTemplate.exchange(
+                "/api/riders/me",
+                HttpMethod.GET,
+                new HttpEntity<>(hostHeaders),
+                RiderProfileResponse.class
+        ).getBody();
+        assertNotNull(beforeMe);
+        int prefCountBefore = beforeMe.preferences().size();
+
+        List<RideSummaryDto> ridesBefore = restTemplate.exchange(
+                "/api/rides?status=all",
+                HttpMethod.GET,
+                new HttpEntity<>(hostHeaders),
+                new ParameterizedTypeReference<List<RideSummaryDto>>() {}
+        ).getBody();
+        assertNotNull(ridesBefore);
+        int rideCountBefore = ridesBefore.size();
+
+        // 1. Attempt preference replacement containing a non-existent optionId (999_999L) -> must fail & preserve existing preferences
+        ResponseEntity<String> badPrefsRes = restTemplate.exchange(
+                "/api/riders/me/preferences",
+                HttpMethod.PUT,
+                new HttpEntity<>(new UpdatePreferencesRequest(List.of(initialOptionIds.get(0), 999_999L)), hostHeaders),
+                String.class
+        );
+        assertEquals(HttpStatus.BAD_REQUEST, badPrefsRes.getStatusCode());
+
+        RiderProfileResponse afterPrefsMe = restTemplate.exchange(
+                "/api/riders/me",
+                HttpMethod.GET,
+                new HttpEntity<>(hostHeaders),
+                RiderProfileResponse.class
+        ).getBody();
+        assertNotNull(afterPrefsMe);
+        assertEquals(prefCountBefore, afterPrefsMe.preferences().size());
+
+        // 2. Attempt ride creation with invalid optionId (999_999L) + stops -> must roll back rides, participants, tags & stops
+        CreateRideRequest invalidRideReq = new CreateRideRequest(
+                "Rolled Back Ghost Ride",
+                "Should never persist",
+                "Bangalore -> Nowhere",
+                "touring",
+                200,
+                "2027-04-01T05:00:00Z",
+                12.97, 77.59,
+                13.05, 77.62,
+                8,
+                List.of(999_999L),
+                List.of(new CreateRideStopRequest("Ghost Stop", "meetup", 12.97, 77.59, null))
+        );
+
+        ResponseEntity<String> badRideRes = restTemplate.exchange(
+                "/api/rides",
+                HttpMethod.POST,
+                new HttpEntity<>(invalidRideReq, hostHeaders),
+                String.class
+        );
+        assertEquals(HttpStatus.BAD_REQUEST, badRideRes.getStatusCode());
+
+        List<RideSummaryDto> ridesAfter = restTemplate.exchange(
+                "/api/rides?status=all",
+                HttpMethod.GET,
+                new HttpEntity<>(hostHeaders),
+                new ParameterizedTypeReference<List<RideSummaryDto>>() {}
+        ).getBody();
+        assertNotNull(ridesAfter);
+        assertEquals(rideCountBefore, ridesAfter.size());
+        assertFalse(ridesAfter.stream().anyMatch(r -> "Rolled Back Ghost Ride".equals(r.title())));
+    }
 }

@@ -1,9 +1,14 @@
 package com.ridepulse.api.controller;
 
+import com.ridepulse.api.pipeline.PipelineExecutor;
+import com.ridepulse.api.pipeline.RecordingTransactionManager;
+import com.ridepulse.api.repository.HealthRepository;
+import com.ridepulse.api.security.AuthResolver;
+import com.ridepulse.api.service.HealthService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -13,17 +18,21 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(HealthController.class)
+@Import({HealthService.class, PipelineExecutor.class, RecordingTransactionManager.class})
 class HealthControllerTest {
 
     @Autowired
     private MockMvc mockMvc;
 
     @MockitoBean
-    private JdbcTemplate jdbcTemplate;
+    private AuthResolver authResolver;
+
+    @MockitoBean
+    private HealthRepository healthRepository;
 
     @Test
     void healthReturnsConnectedWhenDatabaseResponds() throws Exception {
-        when(jdbcTemplate.queryForObject("SELECT 1", Integer.class)).thenReturn(1);
+        when(healthRepository.ping()).thenReturn(true);
 
         mockMvc.perform(get("/api/health"))
                 .andExpect(status().isOk())
@@ -35,8 +44,7 @@ class HealthControllerTest {
 
     @Test
     void healthReturnsDisconnectedWhenDatabaseThrows() throws Exception {
-        when(jdbcTemplate.queryForObject("SELECT 1", Integer.class))
-                .thenThrow(new RuntimeException("connection refused"));
+        when(healthRepository.ping()).thenThrow(new RuntimeException("connection refused"));
 
         mockMvc.perform(get("/api/health"))
                 .andExpect(status().isOk())
