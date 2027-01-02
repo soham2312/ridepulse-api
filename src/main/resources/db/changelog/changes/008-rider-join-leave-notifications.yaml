@@ -1,0 +1,28 @@
+databaseChangeLog:
+  - changeSet:
+      id: 020-add-rider-join-leave-notification-types
+      author: ridepulse
+      changes:
+        - sql:
+            sql: |
+              alter table public.notifications
+                  drop constraint if exists notifications_type_check;
+
+              alter table public.notifications
+                  add constraint notifications_type_check
+                      check (type in (
+                          'TRIP_UPDATED',
+                          'TRIP_CANCELLED',
+                          'CALLBACK_REQUESTED',
+                          'RIDER_JOINED',
+                          'RIDER_LEFT'
+                      ));
+      rollback:
+        - sql:
+            sql: |
+              alter table public.notifications
+                  drop constraint if exists notifications_type_check;
+
+              alter table public.notifications
+                  add constraint notifications_type_check
+                      check (type in ('TRIP_UPDATED', 'TRIP_CANCELLED', 'CALLBACK_REQUESTED'));

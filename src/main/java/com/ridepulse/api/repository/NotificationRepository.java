@@ -329,6 +329,63 @@ public class NotificationRepository {
             String callbackPhone,
             String callbackNote
     ) {
+        return insertHostAlertNotification(
+                hostRiderId,
+                actorRiderId,
+                actorUsername,
+                actorDisplayName,
+                rideId,
+                rideTitle,
+                changeEventId,
+                "CALLBACK_REQUESTED",
+                title,
+                message,
+                callbackPhone,
+                callbackNote
+        );
+    }
+
+    public NotificationDto insertHostMembershipNotification(
+            Long hostRiderId,
+            Long actorRiderId,
+            String actorUsername,
+            String actorDisplayName,
+            Long rideId,
+            String rideTitle,
+            String type,
+            String title,
+            String message
+    ) {
+        return insertHostAlertNotification(
+                hostRiderId,
+                actorRiderId,
+                actorUsername,
+                actorDisplayName,
+                rideId,
+                rideTitle,
+                null,
+                type,
+                title,
+                message,
+                null,
+                null
+        );
+    }
+
+    private NotificationDto insertHostAlertNotification(
+            Long hostRiderId,
+            Long actorRiderId,
+            String actorUsername,
+            String actorDisplayName,
+            Long rideId,
+            String rideTitle,
+            Long changeEventId,
+            String type,
+            String title,
+            String message,
+            String callbackPhone,
+            String callbackNote
+    ) {
         return jdbcTemplate.queryForObject(
                 """
                 insert into public.notifications (
@@ -344,7 +401,7 @@ public class NotificationRepository {
                     callback_note,
                     is_read
                 )
-                values (?, ?, ?, ?, 'CALLBACK_REQUESTED', ?, ?, 'NONE', ?, ?, false)
+                values (?, ?, ?, ?, ?, ?, ?, 'NONE', ?, ?, false)
                 returning id, created_at
                 """,
                 (rs, rowNum) -> new NotificationDto(
@@ -353,7 +410,7 @@ public class NotificationRepository {
                         rideId,
                         rideTitle,
                         changeEventId,
-                        "CALLBACK_REQUESTED",
+                        type,
                         actorRiderId,
                         actorUsername,
                         actorDisplayName,
@@ -373,6 +430,7 @@ public class NotificationRepository {
                 actorRiderId,
                 rideId,
                 changeEventId,
+                type,
                 title,
                 message,
                 callbackPhone,
@@ -512,6 +570,19 @@ public class NotificationRepository {
                 delete from public.ride_change_events rce
                 using public.rides r
                 where rce.ride_id = r.id
+                  and r.status = 'completed'
+                  and coalesce(r.completed_at, r.start_time) <= now() - make_interval(hours => ?)
+                """,
+                graceHours
+        );
+    }
+
+    public int purgeCompletedRideNotificationsOlderThanHours(int graceHours) {
+        return jdbcTemplate.update(
+                """
+                delete from public.notifications n
+                using public.rides r
+                where n.ride_id = r.id
                   and r.status = 'completed'
                   and coalesce(r.completed_at, r.start_time) <= now() - make_interval(hours => ?)
                 """,

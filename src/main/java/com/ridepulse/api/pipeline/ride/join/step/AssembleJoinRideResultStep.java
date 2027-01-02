@@ -1,5 +1,6 @@
 package com.ridepulse.api.pipeline.ride.join.step;
 
+import com.ridepulse.api.dto.ApiDtos.NotificationDto;
 import com.ridepulse.api.dto.ApiDtos.RideDetailResponse;
 import com.ridepulse.api.dto.ApiDtos.RideSummaryDto;
 import com.ridepulse.api.pipeline.core.IPipelineStep;
@@ -8,7 +9,10 @@ import com.ridepulse.api.pipeline.core.PipelineOrder;
 import com.ridepulse.api.pipeline.ride.join.JoinRideContext;
 import com.ridepulse.api.repository.NotificationRepository;
 import com.ridepulse.api.repository.RideRepository;
+import com.ridepulse.api.service.NotificationSseHub;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.NoSuchElementException;
 import java.util.Set;
@@ -18,13 +22,16 @@ public class AssembleJoinRideResultStep implements IPipelineStep<JoinRideContext
 
     private final RideRepository rideRepository;
     private final NotificationRepository notificationRepository;
+    private final NotificationSseHub notificationSseHub;
 
     public AssembleJoinRideResultStep(
             RideRepository rideRepository,
-            NotificationRepository notificationRepository
+            NotificationRepository notificationRepository,
+            NotificationSseHub notificationSseHub
     ) {
         this.rideRepository = rideRepository;
         this.notificationRepository = notificationRepository;
+        this.notificationSseHub = notificationSseHub;
     }
 
     @Override
@@ -41,6 +48,22 @@ public class AssembleJoinRideResultStep implements IPipelineStep<JoinRideContext
     public void execute(JoinRideContext ctx) {
         RideSummaryDto summary = rideRepository.findRideSummaryById(ctx.rideId(), ctx.callerRiderId())
                 .orElseThrow(() -> new NoSuchElementException("Ride not found"));
+
+        NotificationDto hostAlert = ctx.createdHostJoinAlert();
+        if (hostAlert != null) {
+            Runnable push = () -> notificationSseHub.pushNotification(summary.creatorId(), hostAlert);
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        push.run();
+                    }
+                });
+            } else {
+                push.run();
+            }
+        }
+
         ctx.setResult(new RideDetailResponse(
                 summary,
                 rideRepository.findRideParticipants(ctx.rideId()),

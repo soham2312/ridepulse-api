@@ -1,5 +1,6 @@
 package com.ridepulse.api.pipeline.ride.leave.step;
 
+import com.ridepulse.api.dto.ApiDtos.RideSummaryDto;
 import com.ridepulse.api.pipeline.core.IPipelineStep;
 import com.ridepulse.api.pipeline.core.OperationType;
 import com.ridepulse.api.pipeline.core.PipelineOrder;
@@ -30,6 +31,8 @@ public class WriteLeaveRideParticipantStep implements IPipelineStep<LeaveRideCon
 
     @Override
     public void execute(LeaveRideContext ctx) {
-        rideRepository.markParticipantLeft(ctx.rideId(), ctx.callerRiderId());
+        boolean wasJoined = ctx.existingRide().map(RideSummaryDto::joinedByMe).orElse(false);
+        int updated = rideRepository.markParticipantLeft(ctx.rideId(), ctx.callerRiderId());
+        ctx.setLeftNow(wasJoined && updated > 0);
     }
 }

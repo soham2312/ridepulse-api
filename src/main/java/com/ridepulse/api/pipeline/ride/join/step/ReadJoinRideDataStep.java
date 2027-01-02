@@ -5,6 +5,7 @@ import com.ridepulse.api.pipeline.core.OperationType;
 import com.ridepulse.api.pipeline.core.PipelineOrder;
 import com.ridepulse.api.pipeline.ride.join.JoinRideContext;
 import com.ridepulse.api.repository.RideRepository;
+import com.ridepulse.api.repository.RiderRepository;
 import org.springframework.stereotype.Component;
 
 import java.util.Set;
@@ -13,9 +14,11 @@ import java.util.Set;
 public class ReadJoinRideDataStep implements IPipelineStep<JoinRideContext> {
 
     private final RideRepository rideRepository;
+    private final RiderRepository riderRepository;
 
-    public ReadJoinRideDataStep(RideRepository rideRepository) {
+    public ReadJoinRideDataStep(RideRepository rideRepository, RiderRepository riderRepository) {
         this.rideRepository = rideRepository;
+        this.riderRepository = riderRepository;
     }
 
     @Override
@@ -31,5 +34,6 @@ public class ReadJoinRideDataStep implements IPipelineStep<JoinRideContext> {
     @Override
     public void execute(JoinRideContext ctx) {
         ctx.setExistingRide(rideRepository.findRideSummaryById(ctx.rideId(), ctx.callerRiderId()));
+        ctx.setCallerRider(riderRepository.findById(ctx.callerRiderId()));
     }
 }
