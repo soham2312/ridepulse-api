@@ -1,13 +1,19 @@
 package com.ridepulse.api;
 
 import com.ridepulse.api.dto.ApiDtos.AuthSessionResponse;
+import com.ridepulse.api.dto.ApiDtos.CompleteRideRequest;
 import com.ridepulse.api.dto.ApiDtos.CompleteSignupRequest;
 import com.ridepulse.api.dto.ApiDtos.CreateOptionRequest;
 import com.ridepulse.api.dto.ApiDtos.CreateRideRequest;
 import com.ridepulse.api.dto.ApiDtos.CreateRideStopRequest;
+import com.ridepulse.api.dto.ApiDtos.FriendSuggestionDto;
+import com.ridepulse.api.dto.ApiDtos.FriendsOverviewResponse;
+import com.ridepulse.api.dto.ApiDtos.FriendshipStatusResponse;
 import com.ridepulse.api.dto.ApiDtos.GoogleAuthRequest;
 import com.ridepulse.api.dto.ApiDtos.GoogleAuthResponse;
 import com.ridepulse.api.dto.ApiDtos.GoogleUserInfo;
+import com.ridepulse.api.dto.ApiDtos.InviteFriendsRequest;
+import com.ridepulse.api.dto.ApiDtos.InviteFriendsResponse;
 import com.ridepulse.api.dto.ApiDtos.NotificationDto;
 import com.ridepulse.api.dto.ApiDtos.NotificationFeedResponse;
 import com.ridepulse.api.dto.ApiDtos.PreferenceCatalogResponse;
@@ -24,6 +30,7 @@ import com.ridepulse.api.dto.ApiDtos.UpdateRiderRequest;
 import com.ridepulse.api.dto.ApiDtos.UsernameAvailabilityResponse;
 import com.ridepulse.api.security.GoogleTokenVerifier;
 import com.ridepulse.api.service.RideChangeCleanupScheduler;
+import com.ridepulse.api.service.RideLifecycleScheduler;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
@@ -80,6 +87,9 @@ class RidePulseApiIT {
 
     @Autowired
     private RideChangeCleanupScheduler cleanupScheduler;
+
+    @Autowired
+    private RideLifecycleScheduler lifecycleScheduler;
 
     @MockitoBean
     private GoogleTokenVerifier googleTokenVerifier;
@@ -875,5 +885,395 @@ class RidePulseApiIT {
         );
         assertEquals(0, eventsAfterExpiry);
         assertEquals(0, notifsAfterExpiry);
+    }
+
+    @Test
+    @Order(13)
+    void friendsLifecycleNotificationsTripRecommendationsAndInvitesWorkEndToEnd() {
+        // Onboard 3 riders: Alice, Bob, and Charlie
+        record TestRider(Long id, String username, HttpHeaders headers) {}
+        java.util.function.BiFunction<String, String, TestRider> onboard = (handle, displayName) -> {
+            String token = "ya29.friend-it-" + handle;
+            String sub = "google-friend-it-sub-" + handle;
+            when(googleTokenVerifier.verify(null, token))
+                    .thenReturn(new GoogleUserInfo(sub, displayName, null));
+            GoogleAuthResponse gAuth = restTemplate.postForEntity(
+                    "/api/auth/google",
+                    new GoogleAuthRequest(null, token),
+                    GoogleAuthResponse.class
+            ).getBody();
+            assertNotNull(gAuth);
+            AuthSessionResponse session = restTemplate.postForEntity(
+                    "/api/auth/complete-signup",
+                    new CompleteSignupRequest(
+                            gAuth.onboardingToken(),
+                            handle,
+                            displayName,
+                            null,
+                            "Interceptor 650",
+                            initialOptionIds
+                    ),
+                    AuthSessionResponse.class
+            ).getBody();
+            assertNotNull(session);
+            HttpHeaders h = new HttpHeaders();
+            h.setBearerAuth(session.token());
+            return new TestRider(session.rider().id(), handle, h);
+        };
+
+        TestRider alice = onboard.apply("alice_friends_it", "Alice Rider");
+        TestRider bob = onboard.apply("bob_friends_it", "Bob Rider");
+        TestRider charlie = onboard.apply("charlie_friends_it", "Charlie Rider");
+
+        // 1. Suggestions include onboarded riders with Ride DNA overlap before connecting
+        ResponseEntity<List<FriendSuggestionDto>> suggestionsBefore = restTemplate.exchange(
+                "/api/friends/suggestions",
+                HttpMethod.GET,
+                new HttpEntity<>(alice.headers()),
+                new ParameterizedTypeReference<>() {}
+        );
+        assertEquals(HttpStatus.OK, suggestionsBefore.getStatusCode());
+        assertNotNull(suggestionsBefore.getBody());
+        assertTrue(suggestionsBefore.getBody().stream().anyMatch(s -> s.riderId().equals(bob.id())));
+
+        // 2. Alice sends friend request to Bob -> Bob receives FRIEND_REQUEST_RECEIVED notification (rideId == null)
+        ResponseEntity<FriendshipStatusResponse> sendRes = restTemplate.exchange(
+                "/api/friends/" + bob.id(),
+                HttpMethod.POST,
+                new HttpEntity<>(alice.headers()),
+                FriendshipStatusResponse.class
+        );
+        assertEquals(HttpStatus.OK, sendRes.getStatusCode());
+        assertEquals("PENDING_SENT", sendRes.getBody().status());
+
+        NotificationFeedResponse bobNotifs = restTemplate.exchange(
+                "/api/notifications",
+                HttpMethod.GET,
+                new HttpEntity<>(bob.headers()),
+                NotificationFeedResponse.class
+        ).getBody();
+        assertNotNull(bobNotifs);
+        assertTrue(bobNotifs.unreadCount() >= 1);
+        assertTrue(bobNotifs.notifications().stream().anyMatch(n ->
+                "FRIEND_REQUEST_RECEIVED".equals(n.type())
+                        && n.rideId() == null
+                        && alice.id().equals(n.actorRiderId())
+        ));
+
+        // 3. Bob accepts -> Alice receives FRIEND_REQUEST_ACCEPTED notification and Bob's request notification is marked read
+        ResponseEntity<FriendshipStatusResponse> acceptRes = restTemplate.exchange(
+                "/api/friends/" + alice.id() + "/accept",
+                HttpMethod.POST,
+                new HttpEntity<>(bob.headers()),
+                FriendshipStatusResponse.class
+        );
+        assertEquals(HttpStatus.OK, acceptRes.getStatusCode());
+        assertEquals("FRIENDS", acceptRes.getBody().status());
+
+        // Mutual auto-accept test: Charlie sends to Alice, Alice sends to Charlie -> auto-accepts to FRIENDS
+        restTemplate.exchange(
+                "/api/friends/" + alice.id(),
+                HttpMethod.POST,
+                new HttpEntity<>(charlie.headers()),
+                FriendshipStatusResponse.class
+        );
+        ResponseEntity<FriendshipStatusResponse> autoAcceptRes = restTemplate.exchange(
+                "/api/friends/" + charlie.id(),
+                HttpMethod.POST,
+                new HttpEntity<>(alice.headers()),
+                FriendshipStatusResponse.class
+        );
+        assertEquals(HttpStatus.OK, autoAcceptRes.getStatusCode());
+        assertEquals("FRIENDS", autoAcceptRes.getBody().status());
+
+        FriendsOverviewResponse aliceFriends = restTemplate.exchange(
+                "/api/friends",
+                HttpMethod.GET,
+                new HttpEntity<>(alice.headers()),
+                FriendsOverviewResponse.class
+        ).getBody();
+        assertNotNull(aliceFriends);
+        assertEquals(2, aliceFriends.friends().size());
+        assertTrue(aliceFriends.incomingRequests().isEmpty());
+        assertTrue(aliceFriends.outgoingRequests().isEmpty());
+
+        NotificationFeedResponse aliceNotifs = restTemplate.exchange(
+                "/api/notifications",
+                HttpMethod.GET,
+                new HttpEntity<>(alice.headers()),
+                NotificationFeedResponse.class
+        ).getBody();
+        assertNotNull(aliceNotifs);
+        assertTrue(aliceNotifs.notifications().stream().anyMatch(n ->
+                "FRIEND_REQUEST_ACCEPTED".equals(n.type()) && bob.id().equals(n.actorRiderId())
+        ));
+
+        // 4. Bob hosts a trip and Charlie joins it -> Alice sees hostedByFriend=true, joinedFriendCount=1, joinedFriendUsernames=["charlie_friends_it"]
+        CreateRideRequest bobTripReq = new CreateRideRequest(
+                "Friends Pack Chikmagalur Run",
+                "Dawn coffee estate run with the crew.",
+                "Bangalore -> Hassan -> Chikmagalur",
+                "spirited",
+                520,
+                "2027-06-15T00:30:00Z",
+                12.9716, 77.5946, 13.3161, 75.7720,
+                12,
+                initialOptionIds,
+                List.of(),
+                "+919811122233"
+        );
+        RideDetailResponse bobTrip = restTemplate.exchange(
+                "/api/rides",
+                HttpMethod.POST,
+                new HttpEntity<>(bobTripReq, bob.headers()),
+                RideDetailResponse.class
+        ).getBody();
+        assertNotNull(bobTrip);
+        Long bobRideId = bobTrip.ride().id();
+
+        restTemplate.exchange(
+                "/api/rides/" + bobRideId + "/join",
+                HttpMethod.POST,
+                new HttpEntity<>(charlie.headers()),
+                RideDetailResponse.class
+        );
+
+        List<RideSummaryDto> friendsOnlyFeed = restTemplate.exchange(
+                "/api/rides?status=planned&friendsOnly=true&sort=recommended",
+                HttpMethod.GET,
+                new HttpEntity<>(alice.headers()),
+                new ParameterizedTypeReference<List<RideSummaryDto>>() {}
+        ).getBody();
+        assertNotNull(friendsOnlyFeed);
+        assertEquals(1, friendsOnlyFeed.size());
+        RideSummaryDto recommended = friendsOnlyFeed.get(0);
+        assertEquals(bobRideId, recommended.id());
+        assertTrue(recommended.hostedByFriend());
+        assertEquals(1, recommended.joinedFriendCount());
+        assertEquals(List.of("charlie_friends_it"), recommended.joinedFriendUsernames());
+
+        // 5. Bob invites Alice to the trip -> Alice receives TRIP_INVITE notification
+        ResponseEntity<InviteFriendsResponse> inviteRes = restTemplate.exchange(
+                "/api/rides/" + bobRideId + "/invite",
+                HttpMethod.POST,
+                new HttpEntity<>(new InviteFriendsRequest(List.of(alice.id(), charlie.id())), bob.headers()),
+                InviteFriendsResponse.class
+        );
+        // Note: Bob and Charlie are not friends with each other yet, so inviting non-friend Charlie must fail 400!
+        assertEquals(HttpStatus.BAD_REQUEST, inviteRes.getStatusCode());
+
+        ResponseEntity<InviteFriendsResponse> validInviteRes = restTemplate.exchange(
+                "/api/rides/" + bobRideId + "/invite",
+                HttpMethod.POST,
+                new HttpEntity<>(new InviteFriendsRequest(List.of(alice.id())), bob.headers()),
+                InviteFriendsResponse.class
+        );
+        assertEquals(HttpStatus.OK, validInviteRes.getStatusCode());
+        assertEquals(1, validInviteRes.getBody().invitedCount());
+
+        NotificationFeedResponse aliceAfterInvite = restTemplate.exchange(
+                "/api/notifications",
+                HttpMethod.GET,
+                new HttpEntity<>(alice.headers()),
+                NotificationFeedResponse.class
+        ).getBody();
+        assertNotNull(aliceAfterInvite);
+        assertTrue(aliceAfterInvite.notifications().stream().anyMatch(n ->
+                "TRIP_INVITE".equals(n.type()) && bobRideId.equals(n.rideId())
+        ));
+
+        // 6. Unfriend Charlie -> Alice now has 1 friend (Bob)
+        ResponseEntity<FriendshipStatusResponse> unfriendRes = restTemplate.exchange(
+                "/api/friends/" + charlie.id(),
+                HttpMethod.DELETE,
+                new HttpEntity<>(alice.headers()),
+                FriendshipStatusResponse.class
+        );
+        assertEquals(HttpStatus.OK, unfriendRes.getStatusCode());
+        assertEquals("NONE", unfriendRes.getBody().status());
+    }
+
+    @Test
+    @Order(14)
+    void startAndCompleteRideLifecycleFansOutNotificationsClearsPendingAgreementsAndAutoStartsDueRides() {
+        record TestRider(Long id, String username, HttpHeaders headers) {}
+        java.util.function.BiFunction<String, String, TestRider> onboard = (handle, displayName) -> {
+            String token = "ya29.complete-it-" + handle;
+            String sub = "google-complete-it-sub-" + handle;
+            when(googleTokenVerifier.verify(null, token))
+                    .thenReturn(new GoogleUserInfo(sub, displayName, null));
+            GoogleAuthResponse gAuth = restTemplate.postForEntity(
+                    "/api/auth/google",
+                    new GoogleAuthRequest(null, token),
+                    GoogleAuthResponse.class
+            ).getBody();
+            assertNotNull(gAuth);
+            AuthSessionResponse session = restTemplate.postForEntity(
+                    "/api/auth/complete-signup",
+                    new CompleteSignupRequest(
+                            gAuth.onboardingToken(),
+                            handle,
+                            displayName,
+                            null,
+                            "Shotgun 650",
+                            initialOptionIds
+                    ),
+                    AuthSessionResponse.class
+            ).getBody();
+            assertNotNull(session);
+            HttpHeaders h = new HttpHeaders();
+            h.setBearerAuth(session.token());
+            return new TestRider(session.rider().id(), handle, h);
+        };
+
+        TestRider host = onboard.apply("host_complete_it", "Host Complete");
+        TestRider packMember = onboard.apply("member_complete_it", "Pack Member");
+
+        CreateRideRequest createReq = new CreateRideRequest(
+                "Agumbe Sunset & Ridge Expedition",
+                "Sunset hairpins and ridge camp.",
+                "Bangalore -> Thirthahalli -> Agumbe",
+                "touring",
+                610,
+                "2027-08-12T00:30:00Z",
+                12.9716, 77.5946, 13.5027, 75.0903,
+                10,
+                initialOptionIds,
+                List.of(),
+                "+919822334455"
+        );
+        RideDetailResponse created = restTemplate.exchange(
+                "/api/rides",
+                HttpMethod.POST,
+                new HttpEntity<>(createReq, host.headers()),
+                RideDetailResponse.class
+        ).getBody();
+        assertNotNull(created);
+        Long rideId = created.ride().id();
+
+        restTemplate.exchange(
+                "/api/rides/" + rideId + "/join",
+                HttpMethod.POST,
+                new HttpEntity<>(packMember.headers()),
+                RideDetailResponse.class
+        );
+
+        // Non-host rider cannot start or complete the ride (403 Forbidden)
+        ResponseEntity<String> forbiddenComplete = restTemplate.exchange(
+                "/api/rides/" + rideId + "/complete",
+                HttpMethod.POST,
+                new HttpEntity<>(new CompleteRideRequest(625, "Tried by non-host"), packMember.headers()),
+                String.class
+        );
+        assertEquals(HttpStatus.FORBIDDEN, forbiddenComplete.getStatusCode());
+
+        // 1. Host starts the ride -> status becomes 'active' and pack member receives TRIP_STARTED notification
+        ResponseEntity<RideDetailResponse> startedRes = restTemplate.exchange(
+                "/api/rides/" + rideId + "/start",
+                HttpMethod.POST,
+                new HttpEntity<>(host.headers()),
+                RideDetailResponse.class
+        );
+        assertEquals(HttpStatus.OK, startedRes.getStatusCode());
+        assertEquals("active", startedRes.getBody().ride().status());
+
+        // Host edits route mid-ride creating a PENDING TRIP_UPDATED notification
+        UpdateRideRequest midRideEdit = new UpdateRideRequest(
+                null, null, "Bangalore -> Shimoga -> Agumbe", null, null, null,
+                null, null, null, null, null, null, null, "Fuel detour via Shimoga", null, null
+        );
+        restTemplate.exchange(
+                "/api/rides/" + rideId,
+                HttpMethod.PUT,
+                new HttpEntity<>(midRideEdit, host.headers()),
+                RideDetailResponse.class
+        );
+
+        NotificationFeedResponse memberBeforeComplete = restTemplate.exchange(
+                "/api/notifications",
+                HttpMethod.GET,
+                new HttpEntity<>(packMember.headers()),
+                NotificationFeedResponse.class
+        ).getBody();
+        assertNotNull(memberBeforeComplete);
+        assertEquals(1L, memberBeforeComplete.pendingActionCount());
+        assertTrue(memberBeforeComplete.notifications().stream().anyMatch(n -> "TRIP_STARTED".equals(n.type())));
+
+        // 2. Host completes the ride with actual distance + wrap-up note -> status='completed', pendingActionCount=0, TRIP_COMPLETED fanned out
+        ResponseEntity<RideDetailResponse> completedRes = restTemplate.exchange(
+                "/api/rides/" + rideId + "/complete",
+                HttpMethod.POST,
+                new HttpEntity<>(
+                        new CompleteRideRequest(642, "Awesome monsoon grip — everyone home safe!"),
+                        host.headers()
+                ),
+                RideDetailResponse.class
+        );
+        assertEquals(HttpStatus.OK, completedRes.getStatusCode());
+        assertEquals("completed", completedRes.getBody().ride().status());
+        assertEquals(642, completedRes.getBody().ride().distanceKm());
+
+        NotificationFeedResponse memberAfterComplete = restTemplate.exchange(
+                "/api/notifications",
+                HttpMethod.GET,
+                new HttpEntity<>(packMember.headers()),
+                NotificationFeedResponse.class
+        ).getBody();
+        assertNotNull(memberAfterComplete);
+        assertEquals(0L, memberAfterComplete.pendingActionCount());
+        assertTrue(memberAfterComplete.notifications().stream().anyMatch(n ->
+                "TRIP_COMPLETED".equals(n.type())
+                        && n.message().contains("642 km logged")
+                        && n.message().contains("Awesome monsoon grip")
+        ));
+
+        // 3. Scheduled auto-start waits for 30-min post-rollout grace window (start_time + 30m <= now())
+        CreateRideRequest dueRideReq = new CreateRideRequest(
+                "Dawn Auto-Start Nandi Run",
+                "Auto-activates 30 mins after start time.",
+                "Bangalore -> Nandi Hills",
+                "chill",
+                130,
+                "2027-09-01T00:30:00Z",
+                12.9716, 77.5946, 13.3702, 77.6835,
+                8,
+                initialOptionIds,
+                List.of(),
+                null
+        );
+        Long dueRideId = restTemplate.exchange(
+                "/api/rides",
+                HttpMethod.POST,
+                new HttpEntity<>(dueRideReq, host.headers()),
+                RideDetailResponse.class
+        ).getBody().ride().id();
+
+        // Within 30m grace window (15 mins after start_time): must remain 'planned'
+        jdbcTemplate.update(
+                "update public.rides set start_time = now() - interval '15 minutes' where id = ?",
+                dueRideId
+        );
+        lifecycleScheduler.autoStartDueRides();
+        RideDetailResponse stillPlanned = restTemplate.getForEntity(
+                "/api/rides/" + dueRideId,
+                RideDetailResponse.class
+        ).getBody();
+        assertNotNull(stillPlanned);
+        assertEquals("planned", stillPlanned.ride().status());
+
+        // Past 30m grace window (35 mins after start_time): auto-transitions to 'active'
+        jdbcTemplate.update(
+                "update public.rides set start_time = now() - interval '35 minutes' where id = ?",
+                dueRideId
+        );
+        int activatedCount = lifecycleScheduler.autoStartDueRides();
+        assertTrue(activatedCount >= 1);
+
+        RideDetailResponse dueAfterAutoStart = restTemplate.getForEntity(
+                "/api/rides/" + dueRideId,
+                RideDetailResponse.class
+        ).getBody();
+        assertNotNull(dueAfterAutoStart);
+        assertEquals("active", dueAfterAutoStart.ride().status());
     }
 }

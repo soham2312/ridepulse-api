@@ -15,3 +15,7 @@ databaseChangeLog:
       file: db/changelog/changes/007-trip-change-notifications.yaml
   - include:
       file: db/changelog/changes/008-rider-join-leave-notifications.yaml
+  - include:
+      file: db/changelog/changes/009-rider-friendships.yaml
+  - include:
+      file: db/changelog/changes/010-ride-completion-notifications.yaml

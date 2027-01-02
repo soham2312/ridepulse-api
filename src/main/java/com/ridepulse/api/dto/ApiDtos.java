@@ -132,7 +132,107 @@ public final class ApiDtos {
             boolean joinedByMe,
             String status,
             String startTime,
-            List<String> tags
+            List<String> tags,
+            boolean hostedByFriend,
+            int joinedFriendCount,
+            List<String> joinedFriendUsernames
+    ) {
+        public RideSummaryDto(
+                Long id,
+                Long creatorId,
+                String hostUsername,
+                String hostAvatarUrl,
+                String title,
+                String description,
+                String routeSummary,
+                String rideStyle,
+                Integer distanceKm,
+                Integer maxRiders,
+                int participantCount,
+                int stopCount,
+                boolean joinedByMe,
+                String status,
+                String startTime,
+                List<String> tags
+        ) {
+            this(
+                    id,
+                    creatorId,
+                    hostUsername,
+                    hostAvatarUrl,
+                    title,
+                    description,
+                    routeSummary,
+                    rideStyle,
+                    distanceKm,
+                    maxRiders,
+                    participantCount,
+                    stopCount,
+                    joinedByMe,
+                    status,
+                    startTime,
+                    tags,
+                    false,
+                    0,
+                    List.of()
+            );
+        }
+    }
+
+    public record FriendSummaryDto(
+            Long riderId,
+            String username,
+            String displayName,
+            String avatarUrl,
+            String bikeModel,
+            int sharedRidesCount,
+            String friendsSince
+    ) {}
+
+    public record FriendRequestItemDto(
+            Long friendshipId,
+            Long riderId,
+            String username,
+            String displayName,
+            String avatarUrl,
+            String bikeModel,
+            String direction,
+            String createdAt
+    ) {}
+
+    public record FriendSuggestionDto(
+            Long riderId,
+            String username,
+            String displayName,
+            String avatarUrl,
+            String bikeModel,
+            int sharedRidesCount,
+            int dnaOverlapCount
+    ) {}
+
+    public record FriendsOverviewResponse(
+            List<FriendSummaryDto> friends,
+            List<FriendRequestItemDto> incomingRequests,
+            List<FriendRequestItemDto> outgoingRequests
+    ) {}
+
+    public record FriendshipStatusResponse(
+            Long targetRiderId,
+            String status
+    ) {}
+
+    public record InviteFriendsRequest(
+            List<Long> friendRiderIds
+    ) {}
+
+    public record InviteFriendsResponse(
+            Long rideId,
+            int invitedCount
+    ) {}
+
+    public record CompleteRideRequest(
+            Integer actualDistanceKm,
+            String completionNote
     ) {}
 
     public record RideParticipantDto(

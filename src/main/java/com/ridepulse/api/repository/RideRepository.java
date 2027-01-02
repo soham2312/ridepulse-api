@@ -67,10 +67,39 @@ public class RideRepository {
             String normalizedOptionCode,
             Long viewerRiderId
     ) {
+        return findRides(normalizedStatus, normalizedOptionCode, viewerRiderId, false, null);
+    }
+
+    public List<RideSummaryDto> findRides(
+            String normalizedStatus,
+            String normalizedOptionCode,
+            Long viewerRiderId,
+            boolean friendsOnly,
+            String normalizedSort
+    ) {
+        long safeViewerId = viewerRiderId == null ? -1L : viewerRiderId;
+        boolean recommendedSort = "recommended".equals(normalizedSort);
+
         List<Object> params = new ArrayList<>();
-        params.add(viewerRiderId == null ? -1L : viewerRiderId);
+        // caller_friends CTE params (3) + caller_prefs CTE param (1) + joined_by_me param (1)
+        params.add(safeViewerId);
+        params.add(safeViewerId);
+        params.add(safeViewerId);
+        params.add(safeViewerId);
+        params.add(safeViewerId);
 
         StringBuilder sql = new StringBuilder("""
+                with caller_friends as (
+                    select case when rf.low_rider_id = ? then rf.high_rider_id else rf.low_rider_id end as friend_id
+                    from public.rider_friendships rf
+                    where rf.status = 'ACCEPTED'
+                      and (rf.low_rider_id = ? or rf.high_rider_id = ?)
+                ),
+                caller_prefs as (
+                    select rpref.option_id
+                    from public.rider_preferences rpref
+                    where rpref.rider_id = ?
+                )
                 select r.id,
                        r.creator_id,
                        host.username as host_username,
@@ -89,6 +118,33 @@ public class RideRepository {
                            select 1 from public.ride_participants rp
                            where rp.ride_id = r.id and rp.rider_id = ? and rp.status = 'joined'
                        ) as joined_by_me,
+                       exists (
+                           select 1 from caller_friends cf where cf.friend_id = r.creator_id
+                       ) as hosted_by_friend,
+                       (select count(*)
+                        from public.ride_participants rp
+                        join caller_friends cf on cf.friend_id = rp.rider_id
+                        where rp.ride_id = r.id
+                          and rp.status = 'joined'
+                          and rp.rider_id <> r.creator_id) as joined_friend_count,
+                       coalesce((
+                           select string_agg(sub.username, ',' order by sub.joined_at desc)
+                           from (
+                               select rd.username, rp.joined_at
+                               from public.ride_participants rp
+                               join caller_friends cf on cf.friend_id = rp.rider_id
+                               join public.riders rd on rd.id = rp.rider_id
+                               where rp.ride_id = r.id
+                                 and rp.status = 'joined'
+                                 and rp.rider_id <> r.creator_id
+                               order by rp.joined_at desc
+                               limit 3
+                           ) sub
+                       ), '') as joined_friend_usernames_csv,
+                       (select count(*)
+                        from public.ride_preference_tags rpt
+                        join caller_prefs cp on cp.option_id = rpt.option_id
+                        where rpt.ride_id = r.id) as dna_overlap_count,
                        r.status,
                        r.start_time
                 from public.rides r
@@ -114,17 +170,56 @@ public class RideRepository {
             params.add(normalizedOptionCode);
         }
 
-        sql.append("""
-                order by
-                  case r.status
-                    when 'active' then 1
-                    when 'planned' then 2
-                    else 3
-                  end,
-                  case when r.status = 'planned' then r.start_time end asc,
-                  r.start_time desc
-                limit 100
-                """);
+        if (friendsOnly) {
+            sql.append("""
+                    and (
+                        exists (select 1 from caller_friends cf where cf.friend_id = r.creator_id)
+                        or exists (
+                            select 1
+                            from public.ride_participants rp
+                            join caller_friends cf on cf.friend_id = rp.rider_id
+                            where rp.ride_id = r.id and rp.status = 'joined'
+                        )
+                    )
+                    """);
+        }
+
+        if (recommendedSort) {
+            sql.append("""
+                    order by
+                      case r.status
+                        when 'active' then 1
+                        when 'planned' then 2
+                        else 3
+                      end,
+                      ((case when exists (select 1 from caller_friends cf where cf.friend_id = r.creator_id) then 50 else 0 end)
+                       + ((select count(*)
+                           from public.ride_participants rp
+                           join caller_friends cf on cf.friend_id = rp.rider_id
+                           where rp.ride_id = r.id
+                             and rp.status = 'joined'
+                             and rp.rider_id <> r.creator_id) * 25)
+                       + ((select count(*)
+                           from public.ride_preference_tags rpt
+                           join caller_prefs cp on cp.option_id = rpt.option_id
+                           where rpt.ride_id = r.id) * 10)) desc,
+                      case when r.status = 'planned' then r.start_time end asc,
+                      r.start_time desc
+                    limit 100
+                    """);
+        } else {
+            sql.append("""
+                    order by
+                      case r.status
+                        when 'active' then 1
+                        when 'planned' then 2
+                        else 3
+                      end,
+                      case when r.status = 'planned' then r.start_time end asc,
+                      r.start_time desc
+                    limit 100
+                    """);
+        }
 
         List<RideSummaryDto> base = jdbcTemplate.query(
                 sql.toString(),
@@ -135,8 +230,15 @@ public class RideRepository {
     }
 
     public List<RideSummaryDto> findRidesForRider(Long targetRiderId, Long viewerRiderId) {
+        long safeViewerId = viewerRiderId == null ? -1L : viewerRiderId;
         List<RideSummaryDto> base = jdbcTemplate.query(
                 """
+                with caller_friends as (
+                    select case when rf.low_rider_id = ? then rf.high_rider_id else rf.low_rider_id end as friend_id
+                    from public.rider_friendships rf
+                    where rf.status = 'ACCEPTED'
+                      and (rf.low_rider_id = ? or rf.high_rider_id = ?)
+                )
                 select r.id,
                        r.creator_id,
                        host.username as host_username,
@@ -155,6 +257,29 @@ public class RideRepository {
                            select 1 from public.ride_participants rp
                            where rp.ride_id = r.id and rp.rider_id = ? and rp.status = 'joined'
                        ) as joined_by_me,
+                       exists (
+                           select 1 from caller_friends cf where cf.friend_id = r.creator_id
+                       ) as hosted_by_friend,
+                       (select count(*)
+                        from public.ride_participants rp
+                        join caller_friends cf on cf.friend_id = rp.rider_id
+                        where rp.ride_id = r.id
+                          and rp.status = 'joined'
+                          and rp.rider_id <> r.creator_id) as joined_friend_count,
+                       coalesce((
+                           select string_agg(sub.username, ',' order by sub.joined_at desc)
+                           from (
+                               select rd.username, rp.joined_at
+                               from public.ride_participants rp
+                               join caller_friends cf on cf.friend_id = rp.rider_id
+                               join public.riders rd on rd.id = rp.rider_id
+                               where rp.ride_id = r.id
+                                 and rp.status = 'joined'
+                                 and rp.rider_id <> r.creator_id
+                               order by rp.joined_at desc
+                               limit 3
+                           ) sub
+                       ), '') as joined_friend_usernames_csv,
                        r.status,
                        r.start_time
                 from public.rides r
@@ -178,7 +303,10 @@ public class RideRepository {
                 limit 100
                 """,
                 (rs, rowNum) -> mapRideSummary(rs),
-                viewerRiderId == null ? -1L : viewerRiderId,
+                safeViewerId,
+                safeViewerId,
+                safeViewerId,
+                safeViewerId,
                 targetRiderId,
                 targetRiderId
         );
@@ -186,8 +314,15 @@ public class RideRepository {
     }
 
     public Optional<RideSummaryDto> findRideSummaryById(Long rideId, Long viewerRiderId) {
+        long safeViewerId = viewerRiderId == null ? -1L : viewerRiderId;
         List<RideSummaryDto> found = jdbcTemplate.query(
                 """
+                with caller_friends as (
+                    select case when rf.low_rider_id = ? then rf.high_rider_id else rf.low_rider_id end as friend_id
+                    from public.rider_friendships rf
+                    where rf.status = 'ACCEPTED'
+                      and (rf.low_rider_id = ? or rf.high_rider_id = ?)
+                )
                 select r.id,
                        r.creator_id,
                        host.username as host_username,
@@ -206,6 +341,29 @@ public class RideRepository {
                            select 1 from public.ride_participants rp
                            where rp.ride_id = r.id and rp.rider_id = ? and rp.status = 'joined'
                        ) as joined_by_me,
+                       exists (
+                           select 1 from caller_friends cf where cf.friend_id = r.creator_id
+                       ) as hosted_by_friend,
+                       (select count(*)
+                        from public.ride_participants rp
+                        join caller_friends cf on cf.friend_id = rp.rider_id
+                        where rp.ride_id = r.id
+                          and rp.status = 'joined'
+                          and rp.rider_id <> r.creator_id) as joined_friend_count,
+                       coalesce((
+                           select string_agg(sub.username, ',' order by sub.joined_at desc)
+                           from (
+                               select rd.username, rp.joined_at
+                               from public.ride_participants rp
+                               join caller_friends cf on cf.friend_id = rp.rider_id
+                               join public.riders rd on rd.id = rp.rider_id
+                               where rp.ride_id = r.id
+                                 and rp.status = 'joined'
+                                 and rp.rider_id <> r.creator_id
+                               order by rp.joined_at desc
+                               limit 3
+                           ) sub
+                       ), '') as joined_friend_usernames_csv,
                        r.status,
                        r.start_time
                 from public.rides r
@@ -213,7 +371,10 @@ public class RideRepository {
                 where r.id = ?
                 """,
                 (rs, rowNum) -> mapRideSummary(rs),
-                viewerRiderId == null ? -1L : viewerRiderId,
+                safeViewerId,
+                safeViewerId,
+                safeViewerId,
+                safeViewerId,
                 rideId
         );
         if (found.isEmpty()) {
@@ -562,7 +723,48 @@ public class RideRepository {
         );
     }
 
+    public int markRideStarted(Long rideId) {
+        return jdbcTemplate.update(
+                """
+                update public.rides
+                set status = 'active'
+                where id = ? and status = 'planned'
+                """,
+                rideId
+        );
+    }
+
+    public int markRideCompleted(Long rideId, Integer finalDistanceKm) {
+        return jdbcTemplate.update(
+                """
+                update public.rides
+                set status = 'completed',
+                    completed_at = coalesce(completed_at, now()),
+                    distance_km = coalesce(?, distance_km)
+                where id = ? and status in ('planned', 'active')
+                """,
+                finalDistanceKm,
+                rideId
+        );
+    }
+
+    public int autoActivateDuePlannedRides(int graceMinutes) {
+        return jdbcTemplate.update(
+                """
+                update public.rides
+                set status = 'active'
+                where status = 'planned'
+                  and start_time <= now() - make_interval(mins => ?)
+                """,
+                graceMinutes
+        );
+    }
+
     private RideSummaryDto mapRideSummary(ResultSet rs) throws SQLException {
+        String friendsCsv = rs.getString("joined_friend_usernames_csv");
+        List<String> friendUsernames = (friendsCsv == null || friendsCsv.isBlank())
+                ? List.of()
+                : List.of(friendsCsv.split(","));
         return new RideSummaryDto(
                 rs.getLong("id"),
                 rs.getLong("creator_id"),
@@ -579,7 +781,10 @@ public class RideRepository {
                 rs.getBoolean("joined_by_me"),
                 rs.getString("status"),
                 rs.getTimestamp("start_time").toInstant().toString(),
-                new ArrayList<>()
+                new ArrayList<>(),
+                rs.getBoolean("hosted_by_friend"),
+                rs.getInt("joined_friend_count"),
+                friendUsernames
         );
     }
 
@@ -619,7 +824,10 @@ public class RideRepository {
                         r.joinedByMe(),
                         r.status(),
                         r.startTime(),
-                        tagMap.getOrDefault(r.id(), List.of())
+                        tagMap.getOrDefault(r.id(), List.of()),
+                        r.hostedByFriend(),
+                        r.joinedFriendCount(),
+                        r.joinedFriendUsernames()
                 ))
                 .toList();
     }
