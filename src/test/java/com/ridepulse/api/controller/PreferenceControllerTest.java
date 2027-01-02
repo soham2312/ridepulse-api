@@ -2,11 +2,13 @@ package com.ridepulse.api.controller;
 
 import com.ridepulse.api.dto.ApiDtos.PreferenceCategoryDto;
 import com.ridepulse.api.dto.ApiDtos.PreferenceOptionDto;
-import com.ridepulse.api.repository.RidePulseRepository;
-import com.ridepulse.api.security.AuthResolver;
+import com.ridepulse.api.pipeline.core.WritePipelineOrchestrator;
+import com.ridepulse.api.repository.PreferenceRepository;
+import com.ridepulse.api.service.PreferenceService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -18,20 +20,21 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(PreferenceController.class)
+@Import(PreferenceService.class)
 class PreferenceControllerTest {
 
     @Autowired
     private MockMvc mockMvc;
 
     @MockitoBean
-    private RidePulseRepository repository;
+    private PreferenceRepository preferenceRepository;
 
     @MockitoBean
-    private AuthResolver authResolver;
+    private WritePipelineOrchestrator writePipeline;
 
     @Test
     void getCatalogReturnsTwoLevelCategoriesAndOptionsWithNumericIds() throws Exception {
-        when(repository.findPreferenceCatalog()).thenReturn(List.of(
+        when(preferenceRepository.findActiveCatalog()).thenReturn(List.of(
                 new PreferenceCategoryDto(
                         1L,
                         "terrain",

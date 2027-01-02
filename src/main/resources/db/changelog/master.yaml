@@ -11,3 +11,5 @@ databaseChangeLog:
       file: db/changelog/changes/005-migrate-all-tables-to-bigint-identity.yaml
   - include:
       file: db/changelog/changes/006-seed-stops-and-participants.yaml
+  - include:
+      file: db/changelog/changes/007-trip-change-notifications.yaml

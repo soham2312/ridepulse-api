@@ -155,11 +155,55 @@ public final class ApiDtos {
             String plannedArrival
     ) {}
 
+    public record FieldChangeDto(
+            String field,
+            String label,
+            String oldValue,
+            String newValue
+    ) {}
+
+    public record CallbackRequestItemDto(
+            Long notificationId,
+            Long riderId,
+            String username,
+            String displayName,
+            String avatarUrl,
+            String callbackPhone,
+            String callbackNote,
+            String respondedAt
+    ) {}
+
+    public record RideChangeSummaryDto(
+            Long changeEventId,
+            String changeType,
+            String actorUsername,
+            String hostNote,
+            List<FieldChangeDto> changes,
+            String createdAt,
+            int totalNotified,
+            int agreedCount,
+            int callbackRequestedCount,
+            int pendingCount,
+            Long myNotificationId,
+            String myAgreementStatus,
+            List<CallbackRequestItemDto> callbackRequests
+    ) {}
+
     public record RideDetailResponse(
             RideSummaryDto ride,
             List<RideParticipantDto> participants,
-            List<RideStopDto> stops
-    ) {}
+            List<RideStopDto> stops,
+            String hostPhone,
+            RideChangeSummaryDto latestChange
+    ) {
+        public RideDetailResponse(
+                RideSummaryDto ride,
+                List<RideParticipantDto> participants,
+                List<RideStopDto> stops
+        ) {
+            this(ride, participants, stops, null, null);
+        }
+    }
 
     public record CreateRideStopRequest(
             String name,
@@ -182,7 +226,95 @@ public final class ApiDtos {
             Double endLng,
             Integer maxRiders,
             List<Long> optionIds,
+            List<CreateRideStopRequest> stops,
+            String hostPhone
+    ) {
+        public CreateRideRequest(
+                String title,
+                String description,
+                String routeSummary,
+                String rideStyle,
+                Integer distanceKm,
+                String startTime,
+                Double startLat,
+                Double startLng,
+                Double endLat,
+                Double endLng,
+                Integer maxRiders,
+                List<Long> optionIds,
+                List<CreateRideStopRequest> stops
+        ) {
+            this(
+                    title,
+                    description,
+                    routeSummary,
+                    rideStyle,
+                    distanceKm,
+                    startTime,
+                    startLat,
+                    startLng,
+                    endLat,
+                    endLng,
+                    maxRiders,
+                    optionIds,
+                    stops,
+                    null
+            );
+        }
+    }
+
+    public record UpdateRideRequest(
+            String title,
+            String description,
+            String routeSummary,
+            String rideStyle,
+            Integer distanceKm,
+            String startTime,
+            Double startLat,
+            Double startLng,
+            Double endLat,
+            Double endLng,
+            Integer maxRiders,
+            String status,
+            String hostPhone,
+            String hostNote,
+            List<Long> optionIds,
             List<CreateRideStopRequest> stops
+    ) {}
+
+    public record NotificationDto(
+            Long id,
+            Long recipientRiderId,
+            Long rideId,
+            String rideTitle,
+            Long changeEventId,
+            String type,
+            Long actorRiderId,
+            String actorUsername,
+            String actorDisplayName,
+            String title,
+            String message,
+            String hostNote,
+            String hostPhone,
+            List<FieldChangeDto> changes,
+            String agreementStatus,
+            String callbackPhone,
+            String callbackNote,
+            boolean isRead,
+            String createdAt,
+            String respondedAt
+    ) {}
+
+    public record NotificationFeedResponse(
+            long unreadCount,
+            long pendingActionCount,
+            List<NotificationDto> notifications
+    ) {}
+
+    public record RespondNotificationRequest(
+            String action,
+            String callbackPhone,
+            String callbackNote
     ) {}
 
     public record ErrorResponse(String error, String message) {}
