@@ -13,3 +13,5 @@ databaseChangeLog:
       file: db/changelog/changes/006-seed-stops-and-participants.yaml
   - include:
       file: db/changelog/changes/007-trip-change-notifications.yaml
+  - include:
+      file: db/changelog/changes/008-rider-join-leave-notifications.yaml
