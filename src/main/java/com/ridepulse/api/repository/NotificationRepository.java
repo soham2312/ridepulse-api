@@ -166,12 +166,15 @@ public class NotificationRepository {
                        n.message,
                        rce.host_note,
                        case
-                         when r.creator_id = n.recipient_rider_id
-                           or exists (
-                               select 1 from public.ride_participants rp
-                               where rp.ride_id = r.id
-                                 and rp.rider_id = n.recipient_rider_id
-                                 and rp.status = 'joined'
+                         when r.id is not null
+                           and (
+                               r.creator_id = n.recipient_rider_id
+                               or exists (
+                                   select 1 from public.ride_participants rp
+                                   where rp.ride_id = r.id
+                                     and rp.rider_id = n.recipient_rider_id
+                                     and rp.status = 'joined'
+                               )
                            )
                          then r.host_phone
                          else null
@@ -184,7 +187,7 @@ public class NotificationRepository {
                        n.created_at,
                        n.responded_at
                 from public.notifications n
-                join public.rides r on r.id = n.ride_id
+                left join public.rides r on r.id = n.ride_id
                 join public.riders actor on actor.id = n.actor_rider_id
                 left join public.ride_change_events rce on rce.id = n.change_event_id
                 where n.recipient_rider_id = ?
@@ -213,12 +216,15 @@ public class NotificationRepository {
                        n.message,
                        rce.host_note,
                        case
-                         when r.creator_id = n.recipient_rider_id
-                           or exists (
-                               select 1 from public.ride_participants rp
-                               where rp.ride_id = r.id
-                                 and rp.rider_id = n.recipient_rider_id
-                                 and rp.status = 'joined'
+                         when r.id is not null
+                           and (
+                               r.creator_id = n.recipient_rider_id
+                               or exists (
+                                   select 1 from public.ride_participants rp
+                                   where rp.ride_id = r.id
+                                     and rp.rider_id = n.recipient_rider_id
+                                     and rp.status = 'joined'
+                               )
                            )
                          then r.host_phone
                          else null
@@ -231,7 +237,7 @@ public class NotificationRepository {
                        n.created_at,
                        n.responded_at
                 from public.notifications n
-                join public.rides r on r.id = n.ride_id
+                left join public.rides r on r.id = n.ride_id
                 join public.riders actor on actor.id = n.actor_rider_id
                 left join public.ride_change_events rce on rce.id = n.change_event_id
                 where n.id = ? and n.recipient_rider_id = ?
@@ -273,15 +279,15 @@ public class NotificationRepository {
                        n.type,
                        n.agreement_status
                 from public.notifications n
-                join public.rides r on r.id = n.ride_id
+                left join public.rides r on r.id = n.ride_id
                 where n.id = ?
                 """,
                 (rs, rowNum) -> new NotificationLookupRow(
                         rs.getLong("id"),
                         rs.getLong("recipient_rider_id"),
-                        rs.getLong("ride_id"),
+                        (Long) rs.getObject("ride_id"),
                         rs.getString("ride_title"),
-                        rs.getLong("ride_creator_id"),
+                        (Long) rs.getObject("ride_creator_id"),
                         (Long) rs.getObject("change_event_id"),
                         rs.getString("type"),
                         rs.getString("agreement_status")
@@ -372,6 +378,57 @@ public class NotificationRepository {
         );
     }
 
+    public NotificationDto insertRiderFriendNotification(
+            Long recipientRiderId,
+            Long actorRiderId,
+            String actorUsername,
+            String actorDisplayName,
+            String type,
+            String title,
+            String message
+    ) {
+        return insertHostAlertNotification(
+                recipientRiderId,
+                actorRiderId,
+                actorUsername,
+                actorDisplayName,
+                null,
+                null,
+                null,
+                type,
+                title,
+                message,
+                null,
+                null
+        );
+    }
+
+    public NotificationDto insertRideInviteNotification(
+            Long recipientFriendRiderId,
+            Long actorRiderId,
+            String actorUsername,
+            String actorDisplayName,
+            Long rideId,
+            String rideTitle,
+            String title,
+            String message
+    ) {
+        return insertHostAlertNotification(
+                recipientFriendRiderId,
+                actorRiderId,
+                actorUsername,
+                actorDisplayName,
+                rideId,
+                rideTitle,
+                null,
+                "TRIP_INVITE",
+                title,
+                message,
+                null,
+                null
+        );
+    }
+
     private NotificationDto insertHostAlertNotification(
             Long hostRiderId,
             Long actorRiderId,
@@ -447,6 +504,21 @@ public class NotificationRepository {
                 """,
                 notificationId,
                 recipientRiderId
+        );
+    }
+
+    public int markFriendRequestsFromActorRead(Long recipientRiderId, Long actorRiderId) {
+        return jdbcTemplate.update(
+                """
+                update public.notifications
+                set is_read = true
+                where recipient_rider_id = ?
+                  and actor_rider_id = ?
+                  and type = 'FRIEND_REQUEST_RECEIVED'
+                  and is_read = false
+                """,
+                recipientRiderId,
+                actorRiderId
         );
     }
 
@@ -595,7 +667,7 @@ public class NotificationRepository {
         return new NotificationDto(
                 rs.getLong("id"),
                 rs.getLong("recipient_rider_id"),
-                rs.getLong("ride_id"),
+                (Long) rs.getObject("ride_id"),
                 rs.getString("ride_title"),
                 (Long) rs.getObject("change_event_id"),
                 rs.getString("type"),

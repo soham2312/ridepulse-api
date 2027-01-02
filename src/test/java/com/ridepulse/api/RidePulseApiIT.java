@@ -5,9 +5,14 @@ import com.ridepulse.api.dto.ApiDtos.CompleteSignupRequest;
 import com.ridepulse.api.dto.ApiDtos.CreateOptionRequest;
 import com.ridepulse.api.dto.ApiDtos.CreateRideRequest;
 import com.ridepulse.api.dto.ApiDtos.CreateRideStopRequest;
+import com.ridepulse.api.dto.ApiDtos.FriendSuggestionDto;
+import com.ridepulse.api.dto.ApiDtos.FriendsOverviewResponse;
+import com.ridepulse.api.dto.ApiDtos.FriendshipStatusResponse;
 import com.ridepulse.api.dto.ApiDtos.GoogleAuthRequest;
 import com.ridepulse.api.dto.ApiDtos.GoogleAuthResponse;
 import com.ridepulse.api.dto.ApiDtos.GoogleUserInfo;
+import com.ridepulse.api.dto.ApiDtos.InviteFriendsRequest;
+import com.ridepulse.api.dto.ApiDtos.InviteFriendsResponse;
 import com.ridepulse.api.dto.ApiDtos.NotificationDto;
 import com.ridepulse.api.dto.ApiDtos.NotificationFeedResponse;
 import com.ridepulse.api.dto.ApiDtos.PreferenceCatalogResponse;
@@ -875,5 +880,211 @@ class RidePulseApiIT {
         );
         assertEquals(0, eventsAfterExpiry);
         assertEquals(0, notifsAfterExpiry);
+    }
+
+    @Test
+    @Order(13)
+    void friendsLifecycleNotificationsTripRecommendationsAndInvitesWorkEndToEnd() {
+        // Onboard 3 riders: Alice, Bob, and Charlie
+        record TestRider(Long id, String username, HttpHeaders headers) {}
+        java.util.function.BiFunction<String, String, TestRider> onboard = (handle, displayName) -> {
+            String token = "ya29.friend-it-" + handle;
+            String sub = "google-friend-it-sub-" + handle;
+            when(googleTokenVerifier.verify(null, token))
+                    .thenReturn(new GoogleUserInfo(sub, displayName, null));
+            GoogleAuthResponse gAuth = restTemplate.postForEntity(
+                    "/api/auth/google",
+                    new GoogleAuthRequest(null, token),
+                    GoogleAuthResponse.class
+            ).getBody();
+            assertNotNull(gAuth);
+            AuthSessionResponse session = restTemplate.postForEntity(
+                    "/api/auth/complete-signup",
+                    new CompleteSignupRequest(
+                            gAuth.onboardingToken(),
+                            handle,
+                            displayName,
+                            null,
+                            "Interceptor 650",
+                            initialOptionIds
+                    ),
+                    AuthSessionResponse.class
+            ).getBody();
+            assertNotNull(session);
+            HttpHeaders h = new HttpHeaders();
+            h.setBearerAuth(session.token());
+            return new TestRider(session.rider().id(), handle, h);
+        };
+
+        TestRider alice = onboard.apply("alice_friends_it", "Alice Rider");
+        TestRider bob = onboard.apply("bob_friends_it", "Bob Rider");
+        TestRider charlie = onboard.apply("charlie_friends_it", "Charlie Rider");
+
+        // 1. Suggestions include onboarded riders with Ride DNA overlap before connecting
+        ResponseEntity<List<FriendSuggestionDto>> suggestionsBefore = restTemplate.exchange(
+                "/api/friends/suggestions",
+                HttpMethod.GET,
+                new HttpEntity<>(alice.headers()),
+                new ParameterizedTypeReference<>() {}
+        );
+        assertEquals(HttpStatus.OK, suggestionsBefore.getStatusCode());
+        assertNotNull(suggestionsBefore.getBody());
+        assertTrue(suggestionsBefore.getBody().stream().anyMatch(s -> s.riderId().equals(bob.id())));
+
+        // 2. Alice sends friend request to Bob -> Bob receives FRIEND_REQUEST_RECEIVED notification (rideId == null)
+        ResponseEntity<FriendshipStatusResponse> sendRes = restTemplate.exchange(
+                "/api/friends/" + bob.id(),
+                HttpMethod.POST,
+                new HttpEntity<>(alice.headers()),
+                FriendshipStatusResponse.class
+        );
+        assertEquals(HttpStatus.OK, sendRes.getStatusCode());
+        assertEquals("PENDING_SENT", sendRes.getBody().status());
+
+        NotificationFeedResponse bobNotifs = restTemplate.exchange(
+                "/api/notifications",
+                HttpMethod.GET,
+                new HttpEntity<>(bob.headers()),
+                NotificationFeedResponse.class
+        ).getBody();
+        assertNotNull(bobNotifs);
+        assertTrue(bobNotifs.unreadCount() >= 1);
+        assertTrue(bobNotifs.notifications().stream().anyMatch(n ->
+                "FRIEND_REQUEST_RECEIVED".equals(n.type())
+                        && n.rideId() == null
+                        && alice.id().equals(n.actorRiderId())
+        ));
+
+        // 3. Bob accepts -> Alice receives FRIEND_REQUEST_ACCEPTED notification and Bob's request notification is marked read
+        ResponseEntity<FriendshipStatusResponse> acceptRes = restTemplate.exchange(
+                "/api/friends/" + alice.id() + "/accept",
+                HttpMethod.POST,
+                new HttpEntity<>(bob.headers()),
+                FriendshipStatusResponse.class
+        );
+        assertEquals(HttpStatus.OK, acceptRes.getStatusCode());
+        assertEquals("FRIENDS", acceptRes.getBody().status());
+
+        // Mutual auto-accept test: Charlie sends to Alice, Alice sends to Charlie -> auto-accepts to FRIENDS
+        restTemplate.exchange(
+                "/api/friends/" + alice.id(),
+                HttpMethod.POST,
+                new HttpEntity<>(charlie.headers()),
+                FriendshipStatusResponse.class
+        );
+        ResponseEntity<FriendshipStatusResponse> autoAcceptRes = restTemplate.exchange(
+                "/api/friends/" + charlie.id(),
+                HttpMethod.POST,
+                new HttpEntity<>(alice.headers()),
+                FriendshipStatusResponse.class
+        );
+        assertEquals(HttpStatus.OK, autoAcceptRes.getStatusCode());
+        assertEquals("FRIENDS", autoAcceptRes.getBody().status());
+
+        FriendsOverviewResponse aliceFriends = restTemplate.exchange(
+                "/api/friends",
+                HttpMethod.GET,
+                new HttpEntity<>(alice.headers()),
+                FriendsOverviewResponse.class
+        ).getBody();
+        assertNotNull(aliceFriends);
+        assertEquals(2, aliceFriends.friends().size());
+        assertTrue(aliceFriends.incomingRequests().isEmpty());
+        assertTrue(aliceFriends.outgoingRequests().isEmpty());
+
+        NotificationFeedResponse aliceNotifs = restTemplate.exchange(
+                "/api/notifications",
+                HttpMethod.GET,
+                new HttpEntity<>(alice.headers()),
+                NotificationFeedResponse.class
+        ).getBody();
+        assertNotNull(aliceNotifs);
+        assertTrue(aliceNotifs.notifications().stream().anyMatch(n ->
+                "FRIEND_REQUEST_ACCEPTED".equals(n.type()) && bob.id().equals(n.actorRiderId())
+        ));
+
+        // 4. Bob hosts a trip and Charlie joins it -> Alice sees hostedByFriend=true, joinedFriendCount=1, joinedFriendUsernames=["charlie_friends_it"]
+        CreateRideRequest bobTripReq = new CreateRideRequest(
+                "Friends Pack Chikmagalur Run",
+                "Dawn coffee estate run with the crew.",
+                "Bangalore -> Hassan -> Chikmagalur",
+                "spirited",
+                520,
+                "2027-06-15T00:30:00Z",
+                12.9716, 77.5946, 13.3161, 75.7720,
+                12,
+                initialOptionIds,
+                List.of(),
+                "+919811122233"
+        );
+        RideDetailResponse bobTrip = restTemplate.exchange(
+                "/api/rides",
+                HttpMethod.POST,
+                new HttpEntity<>(bobTripReq, bob.headers()),
+                RideDetailResponse.class
+        ).getBody();
+        assertNotNull(bobTrip);
+        Long bobRideId = bobTrip.ride().id();
+
+        restTemplate.exchange(
+                "/api/rides/" + bobRideId + "/join",
+                HttpMethod.POST,
+                new HttpEntity<>(charlie.headers()),
+                RideDetailResponse.class
+        );
+
+        List<RideSummaryDto> friendsOnlyFeed = restTemplate.exchange(
+                "/api/rides?status=planned&friendsOnly=true&sort=recommended",
+                HttpMethod.GET,
+                new HttpEntity<>(alice.headers()),
+                new ParameterizedTypeReference<List<RideSummaryDto>>() {}
+        ).getBody();
+        assertNotNull(friendsOnlyFeed);
+        assertEquals(1, friendsOnlyFeed.size());
+        RideSummaryDto recommended = friendsOnlyFeed.get(0);
+        assertEquals(bobRideId, recommended.id());
+        assertTrue(recommended.hostedByFriend());
+        assertEquals(1, recommended.joinedFriendCount());
+        assertEquals(List.of("charlie_friends_it"), recommended.joinedFriendUsernames());
+
+        // 5. Bob invites Alice to the trip -> Alice receives TRIP_INVITE notification
+        ResponseEntity<InviteFriendsResponse> inviteRes = restTemplate.exchange(
+                "/api/rides/" + bobRideId + "/invite",
+                HttpMethod.POST,
+                new HttpEntity<>(new InviteFriendsRequest(List.of(alice.id(), charlie.id())), bob.headers()),
+                InviteFriendsResponse.class
+        );
+        // Note: Bob and Charlie are not friends with each other yet, so inviting non-friend Charlie must fail 400!
+        assertEquals(HttpStatus.BAD_REQUEST, inviteRes.getStatusCode());
+
+        ResponseEntity<InviteFriendsResponse> validInviteRes = restTemplate.exchange(
+                "/api/rides/" + bobRideId + "/invite",
+                HttpMethod.POST,
+                new HttpEntity<>(new InviteFriendsRequest(List.of(alice.id())), bob.headers()),
+                InviteFriendsResponse.class
+        );
+        assertEquals(HttpStatus.OK, validInviteRes.getStatusCode());
+        assertEquals(1, validInviteRes.getBody().invitedCount());
+
+        NotificationFeedResponse aliceAfterInvite = restTemplate.exchange(
+                "/api/notifications",
+                HttpMethod.GET,
+                new HttpEntity<>(alice.headers()),
+                NotificationFeedResponse.class
+        ).getBody();
+        assertNotNull(aliceAfterInvite);
+        assertTrue(aliceAfterInvite.notifications().stream().anyMatch(n ->
+                "TRIP_INVITE".equals(n.type()) && bobRideId.equals(n.rideId())
+        ));
+
+        // 6. Unfriend Charlie -> Alice now has 1 friend (Bob)
+        ResponseEntity<FriendshipStatusResponse> unfriendRes = restTemplate.exchange(
+                "/api/friends/" + charlie.id(),
+                HttpMethod.DELETE,
+                new HttpEntity<>(alice.headers()),
+                FriendshipStatusResponse.class
+        );
+        assertEquals(HttpStatus.OK, unfriendRes.getStatusCode());
+        assertEquals("NONE", unfriendRes.getBody().status());
     }
 }

@@ -1,0 +1,82 @@
+databaseChangeLog:
+  - changeSet:
+      id: 021-add-rider-friendships
+      author: ridepulse
+      changes:
+        - sql:
+            sql: |
+              create table public.rider_friendships (
+                  id bigint generated always as identity primary key,
+                  low_rider_id bigint not null references public.riders(id) on delete cascade,
+                  high_rider_id bigint not null references public.riders(id) on delete cascade,
+                  requester_rider_id bigint not null references public.riders(id) on delete cascade,
+                  status text not null default 'PENDING'
+                      check (status in ('PENDING', 'ACCEPTED', 'BLOCKED')),
+                  created_at timestamptz not null default now(),
+                  responded_at timestamptz,
+                  constraint chk_rider_friendships_order check (low_rider_id < high_rider_id),
+                  constraint uq_rider_friendships_pair unique (low_rider_id, high_rider_id)
+              );
+
+              -- Partial indexes for fast 1-hop accepted friend lookups
+              create index idx_friendships_low_accepted
+                  on public.rider_friendships (low_rider_id)
+                  where status = 'ACCEPTED';
+
+              create index idx_friendships_high_accepted
+                  on public.rider_friendships (high_rider_id)
+                  where status = 'ACCEPTED';
+
+              -- Foreign-key & pending lookup indexes
+              create index idx_friendships_high_rider
+                  on public.rider_friendships (high_rider_id);
+
+              create index idx_friendships_requester
+                  on public.rider_friendships (requester_rider_id);
+
+              create index idx_friendships_pending_pair
+                  on public.rider_friendships (low_rider_id, high_rider_id, requester_rider_id)
+                  where status = 'PENDING';
+
+              -- Allow nullable ride_id on notifications for rider-to-rider friend alerts
+              alter table public.notifications
+                  alter column ride_id drop not null;
+
+              alter table public.notifications
+                  drop constraint if exists notifications_type_check;
+
+              alter table public.notifications
+                  add constraint notifications_type_check
+                      check (type in (
+                          'TRIP_UPDATED',
+                          'TRIP_CANCELLED',
+                          'CALLBACK_REQUESTED',
+                          'RIDER_JOINED',
+                          'RIDER_LEFT',
+                          'FRIEND_REQUEST_RECEIVED',
+                          'FRIEND_REQUEST_ACCEPTED',
+                          'TRIP_INVITE'
+                      ));
+      rollback:
+        - sql:
+            sql: |
+              delete from public.notifications
+              where type in ('FRIEND_REQUEST_RECEIVED', 'FRIEND_REQUEST_ACCEPTED', 'TRIP_INVITE');
+
+              alter table public.notifications
+                  drop constraint if exists notifications_type_check;
+
+              alter table public.notifications
+                  add constraint notifications_type_check
+                      check (type in (
+                          'TRIP_UPDATED',
+                          'TRIP_CANCELLED',
+                          'CALLBACK_REQUESTED',
+                          'RIDER_JOINED',
+                          'RIDER_LEFT'
+                      ));
+
+              alter table public.notifications
+                  alter column ride_id set not null;
+
+              drop table if exists public.rider_friendships cascade;

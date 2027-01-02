@@ -34,6 +34,17 @@ public class RideService {
 
     @Transactional(readOnly = true)
     public List<RideSummaryDto> listRides(String status, String optionCode, String authHeader) {
+        return listRides(status, optionCode, false, null, authHeader);
+    }
+
+    @Transactional(readOnly = true)
+    public List<RideSummaryDto> listRides(
+            String status,
+            String optionCode,
+            Boolean friendsOnly,
+            String sort,
+            String authHeader
+    ) {
         Long viewerRiderId = authResolver.optionalRiderId(authHeader);
         String normalizedStatus = (status == null || status.isBlank())
                 ? "all"
@@ -41,7 +52,17 @@ public class RideService {
         String normalizedOptionCode = (optionCode == null || optionCode.isBlank())
                 ? null
                 : optionCode.trim().toLowerCase(Locale.ROOT);
-        return rideRepository.findRides(normalizedStatus, normalizedOptionCode, viewerRiderId);
+        String normalizedSort = (sort == null || sort.isBlank())
+                ? null
+                : sort.trim().toLowerCase(Locale.ROOT);
+        boolean effectiveFriendsOnly = Boolean.TRUE.equals(friendsOnly);
+        return rideRepository.findRides(
+                normalizedStatus,
+                normalizedOptionCode,
+                viewerRiderId,
+                effectiveFriendsOnly,
+                normalizedSort
+        );
     }
 
     @Transactional(readOnly = true)

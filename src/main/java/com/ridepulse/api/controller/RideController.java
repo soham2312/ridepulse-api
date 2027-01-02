@@ -1,6 +1,8 @@
 package com.ridepulse.api.controller;
 
 import com.ridepulse.api.dto.ApiDtos.CreateRideRequest;
+import com.ridepulse.api.dto.ApiDtos.InviteFriendsRequest;
+import com.ridepulse.api.dto.ApiDtos.InviteFriendsResponse;
 import com.ridepulse.api.dto.ApiDtos.RideDetailResponse;
 import com.ridepulse.api.dto.ApiDtos.RideSummaryDto;
 import com.ridepulse.api.dto.ApiDtos.UpdateRideRequest;
@@ -8,6 +10,7 @@ import com.ridepulse.api.pipeline.core.OperationType;
 import com.ridepulse.api.pipeline.core.WriteOperation;
 import com.ridepulse.api.pipeline.core.WritePipelineOrchestrator;
 import com.ridepulse.api.pipeline.ride.create.CreateRideCommand;
+import com.ridepulse.api.pipeline.ride.invite.InviteFriendsCommand;
 import com.ridepulse.api.pipeline.ride.join.JoinRideCommand;
 import com.ridepulse.api.pipeline.ride.leave.LeaveRideCommand;
 import com.ridepulse.api.pipeline.ride.update.UpdateRideCommand;
@@ -46,9 +49,14 @@ public class RideController {
     public ResponseEntity<List<RideSummaryDto>> listRides(
             @RequestParam(required = false, defaultValue = "all") String status,
             @RequestParam(required = false) String optionCode,
+            @RequestParam(required = false) Boolean friendsOnly,
+            @RequestParam(required = false) String sort,
             @RequestHeader(value = "Authorization", required = false) String authHeader
     ) {
-        return ResponseEntity.ok(rideService.listRides(status, optionCode, authHeader));
+        if (friendsOnly == null && (sort == null || sort.isBlank())) {
+            return ResponseEntity.ok(rideService.listRides(status, optionCode, authHeader));
+        }
+        return ResponseEntity.ok(rideService.listRides(status, optionCode, friendsOnly, sort, authHeader));
     }
 
     @GetMapping("/{rideId}")
@@ -110,5 +118,19 @@ public class RideController {
                 new LeaveRideCommand(authHeader, rideId)
         );
         return ResponseEntity.ok(detail);
+    }
+
+    @PostMapping("/{rideId}/invite")
+    @WriteOperation(OperationType.INVITE_FRIENDS_TO_RIDE)
+    public ResponseEntity<InviteFriendsResponse> inviteFriends(
+            @PathVariable Long rideId,
+            @RequestHeader(value = "Authorization", required = false) String authHeader,
+            @RequestBody(required = false) InviteFriendsRequest request
+    ) {
+        InviteFriendsResponse response = writePipeline.execute(
+                OperationType.INVITE_FRIENDS_TO_RIDE,
+                new InviteFriendsCommand(authHeader, rideId, request)
+        );
+        return ResponseEntity.ok(response);
     }
 }
