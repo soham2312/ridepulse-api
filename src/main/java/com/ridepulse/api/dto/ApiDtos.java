@@ -235,6 +235,17 @@ public final class ApiDtos {
             String completionNote
     ) {}
 
+    public record DomainEventDto(
+            String eventId,
+            String eventType,
+            Long entityId,
+            Long actorRiderId,
+            Long targetRiderId,
+            RideSummaryDto ride,
+            RiderSummaryDto rider,
+            String occurredAt
+    ) {}
+
     public record RideParticipantDto(
             Long riderId,
             String username,
