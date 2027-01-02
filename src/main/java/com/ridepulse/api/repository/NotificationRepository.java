@@ -522,6 +522,19 @@ public class NotificationRepository {
         );
     }
 
+    public int clearPendingAgreementsForCompletedRide(Long rideId) {
+        return jdbcTemplate.update(
+                """
+                update public.notifications
+                set agreement_status = 'NONE',
+                    is_read = true
+                where ride_id = ?
+                  and agreement_status = 'PENDING'
+                """,
+                rideId
+        );
+    }
+
     public int markAllNotificationsRead(Long recipientRiderId) {
         return jdbcTemplate.update(
                 """

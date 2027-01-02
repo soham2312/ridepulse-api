@@ -1,0 +1,52 @@
+databaseChangeLog:
+  - changeSet:
+      id: 022-add-ride-lifecycle-notification-types
+      author: ridepulse
+      changes:
+        - sql:
+            sql: |
+              -- Supporting partial index for auto-starting planned rides whose start_time has arrived
+              create index if not exists idx_rides_planned_start_time
+                  on public.rides (start_time)
+                  where status = 'planned';
+
+              alter table public.notifications
+                  drop constraint if exists notifications_type_check;
+
+              alter table public.notifications
+                  add constraint notifications_type_check
+                      check (type in (
+                          'TRIP_UPDATED',
+                          'TRIP_CANCELLED',
+                          'CALLBACK_REQUESTED',
+                          'RIDER_JOINED',
+                          'RIDER_LEFT',
+                          'FRIEND_REQUEST_RECEIVED',
+                          'FRIEND_REQUEST_ACCEPTED',
+                          'TRIP_INVITE',
+                          'TRIP_STARTED',
+                          'TRIP_COMPLETED'
+                      ));
+      rollback:
+        - sql:
+            sql: |
+              delete from public.notifications
+              where type in ('TRIP_STARTED', 'TRIP_COMPLETED');
+
+              alter table public.notifications
+                  drop constraint if exists notifications_type_check;
+
+              alter table public.notifications
+                  add constraint notifications_type_check
+                      check (type in (
+                          'TRIP_UPDATED',
+                          'TRIP_CANCELLED',
+                          'CALLBACK_REQUESTED',
+                          'RIDER_JOINED',
+                          'RIDER_LEFT',
+                          'FRIEND_REQUEST_RECEIVED',
+                          'FRIEND_REQUEST_ACCEPTED',
+                          'TRIP_INVITE'
+                      ));
+
+              drop index if exists public.idx_rides_planned_start_time;

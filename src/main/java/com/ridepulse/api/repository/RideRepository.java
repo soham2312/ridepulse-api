@@ -723,6 +723,42 @@ public class RideRepository {
         );
     }
 
+    public int markRideStarted(Long rideId) {
+        return jdbcTemplate.update(
+                """
+                update public.rides
+                set status = 'active'
+                where id = ? and status = 'planned'
+                """,
+                rideId
+        );
+    }
+
+    public int markRideCompleted(Long rideId, Integer finalDistanceKm) {
+        return jdbcTemplate.update(
+                """
+                update public.rides
+                set status = 'completed',
+                    completed_at = coalesce(completed_at, now()),
+                    distance_km = coalesce(?, distance_km)
+                where id = ? and status in ('planned', 'active')
+                """,
+                finalDistanceKm,
+                rideId
+        );
+    }
+
+    public int autoActivateDuePlannedRides() {
+        return jdbcTemplate.update(
+                """
+                update public.rides
+                set status = 'active'
+                where status = 'planned'
+                  and start_time <= now()
+                """
+        );
+    }
+
     private RideSummaryDto mapRideSummary(ResultSet rs) throws SQLException {
         String friendsCsv = rs.getString("joined_friend_usernames_csv");
         List<String> friendUsernames = (friendsCsv == null || friendsCsv.isBlank())

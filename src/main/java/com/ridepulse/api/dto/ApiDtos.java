@@ -230,6 +230,11 @@ public final class ApiDtos {
             int invitedCount
     ) {}
 
+    public record CompleteRideRequest(
+            Integer actualDistanceKm,
+            String completionNote
+    ) {}
+
     public record RideParticipantDto(
             Long riderId,
             String username,

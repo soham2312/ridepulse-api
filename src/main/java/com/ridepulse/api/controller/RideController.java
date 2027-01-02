@@ -1,5 +1,6 @@
 package com.ridepulse.api.controller;
 
+import com.ridepulse.api.dto.ApiDtos.CompleteRideRequest;
 import com.ridepulse.api.dto.ApiDtos.CreateRideRequest;
 import com.ridepulse.api.dto.ApiDtos.InviteFriendsRequest;
 import com.ridepulse.api.dto.ApiDtos.InviteFriendsResponse;
@@ -9,10 +10,12 @@ import com.ridepulse.api.dto.ApiDtos.UpdateRideRequest;
 import com.ridepulse.api.pipeline.core.OperationType;
 import com.ridepulse.api.pipeline.core.WriteOperation;
 import com.ridepulse.api.pipeline.core.WritePipelineOrchestrator;
+import com.ridepulse.api.pipeline.ride.complete.CompleteRideCommand;
 import com.ridepulse.api.pipeline.ride.create.CreateRideCommand;
 import com.ridepulse.api.pipeline.ride.invite.InviteFriendsCommand;
 import com.ridepulse.api.pipeline.ride.join.JoinRideCommand;
 import com.ridepulse.api.pipeline.ride.leave.LeaveRideCommand;
+import com.ridepulse.api.pipeline.ride.start.StartRideCommand;
 import com.ridepulse.api.pipeline.ride.update.UpdateRideCommand;
 import com.ridepulse.api.service.RideService;
 import org.springframework.http.HttpStatus;
@@ -132,5 +135,32 @@ public class RideController {
                 new InviteFriendsCommand(authHeader, rideId, request)
         );
         return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/{rideId}/start")
+    @WriteOperation(OperationType.START_RIDE)
+    public ResponseEntity<RideDetailResponse> startRide(
+            @PathVariable Long rideId,
+            @RequestHeader(value = "Authorization", required = false) String authHeader
+    ) {
+        RideDetailResponse detail = writePipeline.execute(
+                OperationType.START_RIDE,
+                new StartRideCommand(authHeader, rideId)
+        );
+        return ResponseEntity.ok(detail);
+    }
+
+    @PostMapping("/{rideId}/complete")
+    @WriteOperation(OperationType.COMPLETE_RIDE)
+    public ResponseEntity<RideDetailResponse> completeRide(
+            @PathVariable Long rideId,
+            @RequestHeader(value = "Authorization", required = false) String authHeader,
+            @RequestBody(required = false) CompleteRideRequest request
+    ) {
+        RideDetailResponse detail = writePipeline.execute(
+                OperationType.COMPLETE_RIDE,
+                new CompleteRideCommand(authHeader, rideId, request)
+        );
+        return ResponseEntity.ok(detail);
     }
 }

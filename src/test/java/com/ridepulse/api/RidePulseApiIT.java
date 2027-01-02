@@ -1,6 +1,7 @@
 package com.ridepulse.api;
 
 import com.ridepulse.api.dto.ApiDtos.AuthSessionResponse;
+import com.ridepulse.api.dto.ApiDtos.CompleteRideRequest;
 import com.ridepulse.api.dto.ApiDtos.CompleteSignupRequest;
 import com.ridepulse.api.dto.ApiDtos.CreateOptionRequest;
 import com.ridepulse.api.dto.ApiDtos.CreateRideRequest;
@@ -29,6 +30,7 @@ import com.ridepulse.api.dto.ApiDtos.UpdateRiderRequest;
 import com.ridepulse.api.dto.ApiDtos.UsernameAvailabilityResponse;
 import com.ridepulse.api.security.GoogleTokenVerifier;
 import com.ridepulse.api.service.RideChangeCleanupScheduler;
+import com.ridepulse.api.service.RideLifecycleScheduler;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
@@ -85,6 +87,9 @@ class RidePulseApiIT {
 
     @Autowired
     private RideChangeCleanupScheduler cleanupScheduler;
+
+    @Autowired
+    private RideLifecycleScheduler lifecycleScheduler;
 
     @MockitoBean
     private GoogleTokenVerifier googleTokenVerifier;
@@ -1086,5 +1091,174 @@ class RidePulseApiIT {
         );
         assertEquals(HttpStatus.OK, unfriendRes.getStatusCode());
         assertEquals("NONE", unfriendRes.getBody().status());
+    }
+
+    @Test
+    @Order(14)
+    void startAndCompleteRideLifecycleFansOutNotificationsClearsPendingAgreementsAndAutoStartsDueRides() {
+        record TestRider(Long id, String username, HttpHeaders headers) {}
+        java.util.function.BiFunction<String, String, TestRider> onboard = (handle, displayName) -> {
+            String token = "ya29.complete-it-" + handle;
+            String sub = "google-complete-it-sub-" + handle;
+            when(googleTokenVerifier.verify(null, token))
+                    .thenReturn(new GoogleUserInfo(sub, displayName, null));
+            GoogleAuthResponse gAuth = restTemplate.postForEntity(
+                    "/api/auth/google",
+                    new GoogleAuthRequest(null, token),
+                    GoogleAuthResponse.class
+            ).getBody();
+            assertNotNull(gAuth);
+            AuthSessionResponse session = restTemplate.postForEntity(
+                    "/api/auth/complete-signup",
+                    new CompleteSignupRequest(
+                            gAuth.onboardingToken(),
+                            handle,
+                            displayName,
+                            null,
+                            "Shotgun 650",
+                            initialOptionIds
+                    ),
+                    AuthSessionResponse.class
+            ).getBody();
+            assertNotNull(session);
+            HttpHeaders h = new HttpHeaders();
+            h.setBearerAuth(session.token());
+            return new TestRider(session.rider().id(), handle, h);
+        };
+
+        TestRider host = onboard.apply("host_complete_it", "Host Complete");
+        TestRider packMember = onboard.apply("member_complete_it", "Pack Member");
+
+        CreateRideRequest createReq = new CreateRideRequest(
+                "Agumbe Sunset & Ridge Expedition",
+                "Sunset hairpins and ridge camp.",
+                "Bangalore -> Thirthahalli -> Agumbe",
+                "touring",
+                610,
+                "2027-08-12T00:30:00Z",
+                12.9716, 77.5946, 13.5027, 75.0903,
+                10,
+                initialOptionIds,
+                List.of(),
+                "+919822334455"
+        );
+        RideDetailResponse created = restTemplate.exchange(
+                "/api/rides",
+                HttpMethod.POST,
+                new HttpEntity<>(createReq, host.headers()),
+                RideDetailResponse.class
+        ).getBody();
+        assertNotNull(created);
+        Long rideId = created.ride().id();
+
+        restTemplate.exchange(
+                "/api/rides/" + rideId + "/join",
+                HttpMethod.POST,
+                new HttpEntity<>(packMember.headers()),
+                RideDetailResponse.class
+        );
+
+        // Non-host rider cannot start or complete the ride (403 Forbidden)
+        ResponseEntity<String> forbiddenComplete = restTemplate.exchange(
+                "/api/rides/" + rideId + "/complete",
+                HttpMethod.POST,
+                new HttpEntity<>(new CompleteRideRequest(625, "Tried by non-host"), packMember.headers()),
+                String.class
+        );
+        assertEquals(HttpStatus.FORBIDDEN, forbiddenComplete.getStatusCode());
+
+        // 1. Host starts the ride -> status becomes 'active' and pack member receives TRIP_STARTED notification
+        ResponseEntity<RideDetailResponse> startedRes = restTemplate.exchange(
+                "/api/rides/" + rideId + "/start",
+                HttpMethod.POST,
+                new HttpEntity<>(host.headers()),
+                RideDetailResponse.class
+        );
+        assertEquals(HttpStatus.OK, startedRes.getStatusCode());
+        assertEquals("active", startedRes.getBody().ride().status());
+
+        // Host edits route mid-ride creating a PENDING TRIP_UPDATED notification
+        UpdateRideRequest midRideEdit = new UpdateRideRequest(
+                null, null, "Bangalore -> Shimoga -> Agumbe", null, null, null,
+                null, null, null, null, null, null, null, "Fuel detour via Shimoga", null, null
+        );
+        restTemplate.exchange(
+                "/api/rides/" + rideId,
+                HttpMethod.PUT,
+                new HttpEntity<>(midRideEdit, host.headers()),
+                RideDetailResponse.class
+        );
+
+        NotificationFeedResponse memberBeforeComplete = restTemplate.exchange(
+                "/api/notifications",
+                HttpMethod.GET,
+                new HttpEntity<>(packMember.headers()),
+                NotificationFeedResponse.class
+        ).getBody();
+        assertNotNull(memberBeforeComplete);
+        assertEquals(1L, memberBeforeComplete.pendingActionCount());
+        assertTrue(memberBeforeComplete.notifications().stream().anyMatch(n -> "TRIP_STARTED".equals(n.type())));
+
+        // 2. Host completes the ride with actual distance + wrap-up note -> status='completed', pendingActionCount=0, TRIP_COMPLETED fanned out
+        ResponseEntity<RideDetailResponse> completedRes = restTemplate.exchange(
+                "/api/rides/" + rideId + "/complete",
+                HttpMethod.POST,
+                new HttpEntity<>(
+                        new CompleteRideRequest(642, "Awesome monsoon grip — everyone home safe!"),
+                        host.headers()
+                ),
+                RideDetailResponse.class
+        );
+        assertEquals(HttpStatus.OK, completedRes.getStatusCode());
+        assertEquals("completed", completedRes.getBody().ride().status());
+        assertEquals(642, completedRes.getBody().ride().distanceKm());
+
+        NotificationFeedResponse memberAfterComplete = restTemplate.exchange(
+                "/api/notifications",
+                HttpMethod.GET,
+                new HttpEntity<>(packMember.headers()),
+                NotificationFeedResponse.class
+        ).getBody();
+        assertNotNull(memberAfterComplete);
+        assertEquals(0L, memberAfterComplete.pendingActionCount());
+        assertTrue(memberAfterComplete.notifications().stream().anyMatch(n ->
+                "TRIP_COMPLETED".equals(n.type())
+                        && n.message().contains("642 km logged")
+                        && n.message().contains("Awesome monsoon grip")
+        ));
+
+        // 3. Scheduled auto-start transitions due planned rides whose start_time <= now() into 'active'
+        CreateRideRequest dueRideReq = new CreateRideRequest(
+                "Dawn Auto-Start Nandi Run",
+                "Auto-activates when start time arrives.",
+                "Bangalore -> Nandi Hills",
+                "chill",
+                130,
+                "2027-09-01T00:30:00Z",
+                12.9716, 77.5946, 13.3702, 77.6835,
+                8,
+                initialOptionIds,
+                List.of(),
+                null
+        );
+        Long dueRideId = restTemplate.exchange(
+                "/api/rides",
+                HttpMethod.POST,
+                new HttpEntity<>(dueRideReq, host.headers()),
+                RideDetailResponse.class
+        ).getBody().ride().id();
+        jdbcTemplate.update(
+                "update public.rides set start_time = now() - interval '5 minutes' where id = ?",
+                dueRideId
+        );
+        int activatedCount = lifecycleScheduler.autoStartDueRides();
+        assertTrue(activatedCount >= 1);
+
+        RideDetailResponse dueAfterAutoStart = restTemplate.getForEntity(
+                "/api/rides/" + dueRideId,
+                RideDetailResponse.class
+        ).getBody();
+        assertNotNull(dueAfterAutoStart);
+        assertEquals("active", dueAfterAutoStart.ride().status());
     }
 }
