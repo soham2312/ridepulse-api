@@ -32,10 +32,12 @@ public class RideChangeCleanupScheduler {
     @Transactional
     public int purgeExpiredCompletedRideChangeEvents() {
         int deletedEvents = notificationRepository.purgeCompletedRideChangeEventsOlderThanHours(graceHours);
-        if (deletedEvents > 0) {
+        int deletedNotifs = notificationRepository.purgeCompletedRideNotificationsOlderThanHours(graceHours);
+        if (deletedEvents > 0 || deletedNotifs > 0) {
             log.info(
-                    "Purged {} completed-ride change event(s) (and cascaded notifications) older than {}h",
+                    "Purged {} completed-ride change event(s) and {} remaining notification(s) older than {}h",
                     deletedEvents,
+                    deletedNotifs,
                     graceHours
             );
         }

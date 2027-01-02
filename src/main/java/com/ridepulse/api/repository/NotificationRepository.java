@@ -577,6 +577,19 @@ public class NotificationRepository {
         );
     }
 
+    public int purgeCompletedRideNotificationsOlderThanHours(int graceHours) {
+        return jdbcTemplate.update(
+                """
+                delete from public.notifications n
+                using public.rides r
+                where n.ride_id = r.id
+                  and r.status = 'completed'
+                  and coalesce(r.completed_at, r.start_time) <= now() - make_interval(hours => ?)
+                """,
+                graceHours
+        );
+    }
+
     private NotificationDto mapNotificationDto(ResultSet rs) throws SQLException {
         Timestamp respondedTs = rs.getTimestamp("responded_at");
         return new NotificationDto(
