@@ -75,14 +75,13 @@ public class RiderController {
         ));
     }
 
-    @GetMapping("/public/{username}")
-    public ResponseEntity<PublicRiderProfileResponse> getPublicProfile(
-            @PathVariable String username,
+    @GetMapping("/{riderId:\\d+}")
+    public ResponseEntity<PublicRiderProfileResponse> getRiderProfileById(
+            @PathVariable Long riderId,
             @RequestHeader(value = "Authorization", required = false) String authHeader
     ) {
-        String candidate = validateAndNormalizeUsername(username);
         Long viewerId = authResolver.optionalRiderId(authHeader);
-        return ResponseEntity.ok(repository.getPublicRiderProfileByUsername(candidate, viewerId));
+        return ResponseEntity.ok(repository.getPublicRiderProfileById(riderId, viewerId));
     }
 
     @GetMapping("/me")

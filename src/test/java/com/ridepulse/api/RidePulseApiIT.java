@@ -460,7 +460,7 @@ class RidePulseApiIT {
 
     @Test
     @Order(10)
-    void publicRiderProfileByUsernameReturnsRiderPreferencesAndRides() {
+    void riderProfileByIdEnforcesGuestMinimalViewAndAuthenticatedFullView() {
         HttpHeaders hostHeaders = new HttpHeaders();
         hostHeaders.setBearerAuth(accessJwt);
 
@@ -472,19 +472,34 @@ class RidePulseApiIT {
         ).getBody();
         assertNotNull(me);
 
-        ResponseEntity<PublicRiderProfileResponse> pubRes = restTemplate.getForEntity(
-                "/api/riders/public/" + me.username(),
+        // 1. Logged-out guest receives basic rider info only (no rides or preferences)
+        ResponseEntity<PublicRiderProfileResponse> guestRes = restTemplate.getForEntity(
+                "/api/riders/" + me.id(),
                 PublicRiderProfileResponse.class
         );
-        assertEquals(HttpStatus.OK, pubRes.getStatusCode());
-        assertNotNull(pubRes.getBody());
-        assertEquals(me.username(), pubRes.getBody().username());
-        assertFalse(pubRes.getBody().preferences().isEmpty());
-        assertTrue(pubRes.getBody().rides().stream()
+        assertEquals(HttpStatus.OK, guestRes.getStatusCode());
+        assertNotNull(guestRes.getBody());
+        assertEquals(me.id(), guestRes.getBody().id());
+        assertEquals(me.username(), guestRes.getBody().username());
+        assertTrue(guestRes.getBody().preferences().isEmpty());
+        assertTrue(guestRes.getBody().rides().isEmpty());
+
+        // 2. Logged-in rider receives full preferences and hosted/joined rides
+        ResponseEntity<PublicRiderProfileResponse> authedRes = restTemplate.exchange(
+                "/api/riders/" + me.id(),
+                HttpMethod.GET,
+                new HttpEntity<>(hostHeaders),
+                PublicRiderProfileResponse.class
+        );
+        assertEquals(HttpStatus.OK, authedRes.getStatusCode());
+        assertNotNull(authedRes.getBody());
+        assertFalse(authedRes.getBody().preferences().isEmpty());
+        assertTrue(authedRes.getBody().rides().stream()
                 .anyMatch(r -> "Nandi Sunrise & Coffee Run".equals(r.title())));
 
+        // 3. Unknown numeric ID returns 404
         ResponseEntity<String> missingRes = restTemplate.getForEntity(
-                "/api/riders/public/nonexistent_rider_999",
+                "/api/riders/999999",
                 String.class
         );
         assertEquals(HttpStatus.NOT_FOUND, missingRes.getStatusCode());

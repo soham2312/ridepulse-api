@@ -82,21 +82,21 @@ public class RidePulseRepository {
         ).stream().findFirst();
     }
 
-    public Optional<RiderSummaryDto> findRiderByUsername(String username) {
-        return jdbcTemplate.query(
-                """
-                select id, username, display_name, avatar_url, bike_model, onboarding_completed, created_at
-                from public.riders
-                where lower(username) = lower(?)
-                """,
-                RIDER_ROW_MAPPER,
-                username
-        ).stream().findFirst();
-    }
-
-    public PublicRiderProfileResponse getPublicRiderProfileByUsername(String username, Long viewerRiderId) {
-        RiderSummaryDto rider = findRiderByUsername(username)
+    public PublicRiderProfileResponse getPublicRiderProfileById(Long targetRiderId, Long viewerRiderId) {
+        RiderSummaryDto rider = findRiderById(targetRiderId)
                 .orElseThrow(() -> new NoSuchElementException("Rider not found"));
+        if (viewerRiderId == null) {
+            return new PublicRiderProfileResponse(
+                    rider.id(),
+                    rider.username(),
+                    rider.displayName(),
+                    rider.avatarUrl(),
+                    rider.bikeModel(),
+                    rider.createdAt(),
+                    List.of(),
+                    List.of()
+            );
+        }
         List<RiderPreferenceDto> prefs = findRiderPreferences(rider.id());
         List<RideSummaryDto> rides = findRidesForRider(rider.id(), viewerRiderId);
         return new PublicRiderProfileResponse(
