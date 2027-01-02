@@ -39,7 +39,7 @@ public class ValidatorFactory {
     }
 
     public <C extends BasePipelineContext<?>> void validate(C context) {
-        for (IValidator<C> validator : getValidators(context.operationType())) {
+        for (IValidator<C> validator : this.<C>getValidators(context.operationType())) {
             validator.validate(context);
         }
     }
