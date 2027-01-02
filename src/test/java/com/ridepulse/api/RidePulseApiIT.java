@@ -10,6 +10,7 @@ import com.ridepulse.api.dto.ApiDtos.GoogleAuthResponse;
 import com.ridepulse.api.dto.ApiDtos.GoogleUserInfo;
 import com.ridepulse.api.dto.ApiDtos.PreferenceCatalogResponse;
 import com.ridepulse.api.dto.ApiDtos.PreferenceOptionDto;
+import com.ridepulse.api.dto.ApiDtos.PublicRiderProfileResponse;
 import com.ridepulse.api.dto.ApiDtos.RideDetailResponse;
 import com.ridepulse.api.dto.ApiDtos.RideSummaryDto;
 import com.ridepulse.api.dto.ApiDtos.RiderPreferenceDto;
@@ -455,5 +456,37 @@ class RidePulseApiIT {
                 String.class
         );
         assertEquals(HttpStatus.BAD_REQUEST, hostLeaveRes.getStatusCode());
+    }
+
+    @Test
+    @Order(10)
+    void publicRiderProfileByUsernameReturnsRiderPreferencesAndRides() {
+        HttpHeaders hostHeaders = new HttpHeaders();
+        hostHeaders.setBearerAuth(accessJwt);
+
+        RiderProfileResponse me = restTemplate.exchange(
+                "/api/riders/me",
+                HttpMethod.GET,
+                new HttpEntity<>(hostHeaders),
+                RiderProfileResponse.class
+        ).getBody();
+        assertNotNull(me);
+
+        ResponseEntity<PublicRiderProfileResponse> pubRes = restTemplate.getForEntity(
+                "/api/riders/public/" + me.username(),
+                PublicRiderProfileResponse.class
+        );
+        assertEquals(HttpStatus.OK, pubRes.getStatusCode());
+        assertNotNull(pubRes.getBody());
+        assertEquals(me.username(), pubRes.getBody().username());
+        assertFalse(pubRes.getBody().preferences().isEmpty());
+        assertTrue(pubRes.getBody().rides().stream()
+                .anyMatch(r -> "Nandi Sunrise & Coffee Run".equals(r.title())));
+
+        ResponseEntity<String> missingRes = restTemplate.getForEntity(
+                "/api/riders/public/nonexistent_rider_999",
+                String.class
+        );
+        assertEquals(HttpStatus.NOT_FOUND, missingRes.getStatusCode());
     }
 }

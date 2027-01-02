@@ -65,6 +65,17 @@ public final class ApiDtos {
             List<RiderPreferenceDto> preferences
     ) {}
 
+    public record PublicRiderProfileResponse(
+            Long id,
+            String username,
+            String displayName,
+            String avatarUrl,
+            String bikeModel,
+            String createdAt,
+            List<RiderPreferenceDto> preferences,
+            List<RideSummaryDto> rides
+    ) {}
+
     public record GoogleAuthResponse(
             String status,
             String token,
