@@ -61,6 +61,12 @@ public class AssembleCreateRideResultStep implements IPipelineStep<CreateRideCon
                 ctx.hostJoinedAt()
         );
 
-        ctx.setResult(new RideDetailResponse(summary, List.of(hostParticipant), ctx.insertedStops()));
+        ctx.setResult(new RideDetailResponse(
+                summary,
+                List.of(hostParticipant),
+                ctx.insertedStops(),
+                ctx.trimmedHostPhone(),
+                null
+        ));
     }
 }

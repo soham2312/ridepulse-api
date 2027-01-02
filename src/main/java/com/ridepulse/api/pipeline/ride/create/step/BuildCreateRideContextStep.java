@@ -31,6 +31,7 @@ public class BuildCreateRideContextStep implements IPipelineStep<CreateRideConte
         ctx.setTrimmedRouteSummary(req != null && req.routeSummary() != null ? req.routeSummary().trim() : "");
         ctx.setTrimmedDescription(req != null ? RiderValidator.trimToNull(req.description()) : null);
         ctx.setRawStartTime(req != null && req.startTime() != null ? req.startTime().trim() : "");
+        ctx.setTrimmedHostPhone(req != null ? RiderValidator.trimToNull(req.hostPhone()) : null);
         List<Long> opts = (req == null || req.optionIds() == null)
                 ? List.of()
                 : req.optionIds().stream().distinct().toList();

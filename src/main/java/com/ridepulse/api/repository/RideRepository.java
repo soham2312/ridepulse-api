@@ -34,6 +34,28 @@ public class RideRepository {
             String arrivalIso
     ) {}
 
+    public record ExistingRideRow(
+            Long id,
+            Long creatorId,
+            String hostUsername,
+            String hostDisplayName,
+            String hostAvatarUrl,
+            String title,
+            String description,
+            String routeSummary,
+            String rideStyle,
+            Integer distanceKm,
+            Integer maxRiders,
+            int participantCount,
+            String status,
+            Instant startTime,
+            double startLat,
+            double startLng,
+            double endLat,
+            double endLng,
+            String hostPhone
+    ) {}
+
     private final JdbcTemplate jdbcTemplate;
 
     public RideRepository(JdbcTemplate jdbcTemplate) {
@@ -200,6 +222,87 @@ public class RideRepository {
         return Optional.of(attachTagsToRides(found).get(0));
     }
 
+    public Optional<ExistingRideRow> findRideForUpdate(Long rideId) {
+        List<ExistingRideRow> rows = jdbcTemplate.query(
+                """
+                select r.id,
+                       r.creator_id,
+                       host.username as host_username,
+                       host.display_name as host_display_name,
+                       host.avatar_url as host_avatar_url,
+                       r.title,
+                       r.description,
+                       r.route_summary,
+                       r.ride_style,
+                       r.distance_km,
+                       r.max_riders,
+                       (select count(*) from public.ride_participants rp
+                        where rp.ride_id = r.id and rp.status = 'joined') as participant_count,
+                       r.status,
+                       r.start_time,
+                       r.start_lat,
+                       r.start_lng,
+                       r.end_lat,
+                       r.end_lng,
+                       r.host_phone
+                from public.rides r
+                join public.riders host on host.id = r.creator_id
+                where r.id = ?
+                for update of r
+                """,
+                (rs, rowNum) -> new ExistingRideRow(
+                        rs.getLong("id"),
+                        rs.getLong("creator_id"),
+                        rs.getString("host_username"),
+                        rs.getString("host_display_name"),
+                        rs.getString("host_avatar_url"),
+                        rs.getString("title"),
+                        rs.getString("description"),
+                        rs.getString("route_summary"),
+                        rs.getString("ride_style"),
+                        (Integer) rs.getObject("distance_km"),
+                        (Integer) rs.getObject("max_riders"),
+                        rs.getInt("participant_count"),
+                        rs.getString("status"),
+                        rs.getTimestamp("start_time").toInstant(),
+                        rs.getDouble("start_lat"),
+                        rs.getDouble("start_lng"),
+                        rs.getDouble("end_lat"),
+                        rs.getDouble("end_lng"),
+                        rs.getString("host_phone")
+                ),
+                rideId
+        );
+        return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
+    }
+
+    public String findVisibleHostPhone(Long rideId, Long viewerRiderId) {
+        if (viewerRiderId == null) {
+            return null;
+        }
+        List<String> rows = jdbcTemplate.query(
+                """
+                select r.host_phone
+                from public.rides r
+                where r.id = ?
+                  and (
+                      r.creator_id = ?
+                      or exists (
+                          select 1 from public.ride_participants rp
+                          where rp.ride_id = r.id
+                            and rp.rider_id = ?
+                            and rp.status = 'joined'
+                      )
+                  )
+                """,
+                (rs, rowNum) -> rs.getString("host_phone"),
+                rideId,
+                viewerRiderId,
+                viewerRiderId
+        );
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
     public List<RideParticipantDto> findRideParticipants(Long rideId) {
         return jdbcTemplate.query(
                 """
@@ -264,16 +367,17 @@ public class RideRepository {
             double startLng,
             double endLat,
             double endLng,
-            Integer maxRiders
+            Integer maxRiders,
+            String hostPhone
     ) {
         return jdbcTemplate.queryForObject(
                 """
                 insert into public.rides (
                     creator_id, title, description, route_summary, ride_style,
                     distance_km, start_time, start_lat, start_lng, end_lat, end_lng,
-                    max_riders, status
+                    max_riders, host_phone, status
                 )
-                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned')
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned')
                 returning id
                 """,
                 Long.class,
@@ -288,7 +392,66 @@ public class RideRepository {
                 startLng,
                 endLat,
                 endLng,
-                maxRiders
+                maxRiders,
+                hostPhone
+        );
+    }
+
+    public void updateRide(
+            Long rideId,
+            String title,
+            String description,
+            String routeSummary,
+            String rideStyle,
+            Integer distanceKm,
+            Instant startTime,
+            double startLat,
+            double startLng,
+            double endLat,
+            double endLng,
+            Integer maxRiders,
+            String status,
+            String hostPhone
+    ) {
+        jdbcTemplate.update(
+                """
+                update public.rides
+                set title = ?,
+                    description = ?,
+                    route_summary = ?,
+                    ride_style = ?,
+                    distance_km = ?,
+                    start_time = ?,
+                    start_lat = ?,
+                    start_lng = ?,
+                    end_lat = ?,
+                    end_lng = ?,
+                    max_riders = ?,
+                    status = ?,
+                    host_phone = ?,
+                    completed_at = case
+                        when ? = 'completed' and status <> 'completed' then now()
+                        when ? <> 'completed' then null
+                        else completed_at
+                    end
+                where id = ?
+                """,
+                title,
+                description,
+                routeSummary,
+                rideStyle,
+                distanceKm,
+                Timestamp.from(startTime),
+                startLat,
+                startLng,
+                endLat,
+                endLng,
+                maxRiders,
+                status,
+                hostPhone,
+                status,
+                status,
+                rideId
         );
     }
 
@@ -321,6 +484,10 @@ public class RideRepository {
                 + String.join(",", tuples)
                 + " on conflict do nothing";
         jdbcTemplate.update(sql, params.toArray());
+    }
+
+    public void deleteRideTags(Long rideId) {
+        jdbcTemplate.update("delete from public.ride_preference_tags where ride_id = ?", rideId);
     }
 
     public List<RideStopDto> insertRideStopsBatch(Long rideId, List<PreparedStopRow> stops) {
@@ -363,6 +530,10 @@ public class RideRepository {
                 },
                 params.toArray()
         );
+    }
+
+    public void deleteRideStops(Long rideId) {
+        jdbcTemplate.update("delete from public.ride_stops where ride_id = ?", rideId);
     }
 
     public void upsertParticipantJoined(Long rideId, Long riderId, String role) {

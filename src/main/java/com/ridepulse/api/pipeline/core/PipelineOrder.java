@@ -17,5 +17,6 @@ public final class PipelineOrder {
     public static final int WRITE_SECONDARY = 65;
     public static final int WRITE_TERTIARY = 70;
     public static final int WRITE_QUATERNARY = 75;
+    public static final int WRITE_QUINARY = 80;
     public static final int ASSEMBLE_RESULT = 90;
 }

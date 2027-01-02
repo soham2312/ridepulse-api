@@ -8,17 +8,22 @@ import com.ridepulse.api.dto.ApiDtos.CreateRideStopRequest;
 import com.ridepulse.api.dto.ApiDtos.GoogleAuthRequest;
 import com.ridepulse.api.dto.ApiDtos.GoogleAuthResponse;
 import com.ridepulse.api.dto.ApiDtos.GoogleUserInfo;
+import com.ridepulse.api.dto.ApiDtos.NotificationDto;
+import com.ridepulse.api.dto.ApiDtos.NotificationFeedResponse;
 import com.ridepulse.api.dto.ApiDtos.PreferenceCatalogResponse;
 import com.ridepulse.api.dto.ApiDtos.PreferenceOptionDto;
 import com.ridepulse.api.dto.ApiDtos.PublicRiderProfileResponse;
+import com.ridepulse.api.dto.ApiDtos.RespondNotificationRequest;
 import com.ridepulse.api.dto.ApiDtos.RideDetailResponse;
 import com.ridepulse.api.dto.ApiDtos.RideSummaryDto;
 import com.ridepulse.api.dto.ApiDtos.RiderPreferenceDto;
 import com.ridepulse.api.dto.ApiDtos.RiderProfileResponse;
 import com.ridepulse.api.dto.ApiDtos.UpdatePreferencesRequest;
+import com.ridepulse.api.dto.ApiDtos.UpdateRideRequest;
 import com.ridepulse.api.dto.ApiDtos.UpdateRiderRequest;
 import com.ridepulse.api.dto.ApiDtos.UsernameAvailabilityResponse;
 import com.ridepulse.api.security.GoogleTokenVerifier;
+import com.ridepulse.api.service.RideChangeCleanupScheduler;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
@@ -32,6 +37,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -68,6 +74,12 @@ class RidePulseApiIT {
 
     @Autowired
     private TestRestTemplate restTemplate;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private RideChangeCleanupScheduler cleanupScheduler;
 
     @MockitoBean
     private GoogleTokenVerifier googleTokenVerifier;
@@ -580,5 +592,288 @@ class RidePulseApiIT {
         assertNotNull(ridesAfter);
         assertEquals(rideCountBefore, ridesAfter.size());
         assertFalse(ridesAfter.stream().anyMatch(r -> "Rolled Back Ghost Ride".equals(r.title())));
+    }
+
+    @Test
+    @Order(12)
+    void hostTripEditFansOutToAll15RidersSupportsAgreeAndCallbackAndPurgesAfter24hCompletionGrace() {
+        HttpHeaders hostHeaders = new HttpHeaders();
+        hostHeaders.setBearerAuth(accessJwt);
+
+        // 1. Host creates a pack trip with 20 max riders and privacy-gated hostPhone
+        CreateRideRequest createReq = new CreateRideRequest(
+                "Coorg Monsoon Pack Expedition",
+                "Two-day ghat loop through coffee plantations.",
+                "Bangalore -> Kushalnagar -> Madikeri",
+                "touring",
+                540,
+                "2027-05-10T00:00:00Z",
+                12.9716, 77.5946,
+                12.4244, 75.7382,
+                20,
+                initialOptionIds,
+                List.of(
+                        new CreateRideStopRequest("Mysore Road Arch", "meetup", 12.9279, 77.5150, "2027-05-10T00:00:00Z"),
+                        new CreateRideStopRequest("Madikeri Fort", "destination", 12.4244, 75.7382, "2027-05-10T06:00:00Z")
+                ),
+                "+919876543210"
+        );
+
+        ResponseEntity<RideDetailResponse> createdRes = restTemplate.exchange(
+                "/api/rides",
+                HttpMethod.POST,
+                new HttpEntity<>(createReq, hostHeaders),
+                RideDetailResponse.class
+        );
+        assertEquals(HttpStatus.CREATED, createdRes.getStatusCode());
+        assertNotNull(createdRes.getBody());
+        Long rideId = createdRes.getBody().ride().id();
+        assertEquals("+919876543210", createdRes.getBody().hostPhone());
+
+        // Guest viewer must NOT see hostPhone
+        RideDetailResponse guestDetail = restTemplate.getForEntity(
+                "/api/rides/" + rideId,
+                RideDetailResponse.class
+        ).getBody();
+        assertNotNull(guestDetail);
+        assertNull(guestDetail.hostPhone());
+
+        // 2. Register and join 15 riders onto the trip
+        java.util.List<HttpHeaders> riderHeadersList = new java.util.ArrayList<>(15);
+        for (int i = 1; i <= 15; i++) {
+            String mockAccess = "ya29.it-pack-rider-" + i;
+            String sub = "google-it-pack-sub-" + i;
+            String username = String.format("pack_rider_%02d", i);
+
+            when(googleTokenVerifier.verify(null, mockAccess))
+                    .thenReturn(new GoogleUserInfo(sub, "Pack Rider " + i, null));
+
+            GoogleAuthResponse gAuth = restTemplate.postForEntity(
+                    "/api/auth/google",
+                    new GoogleAuthRequest(null, mockAccess),
+                    GoogleAuthResponse.class
+            ).getBody();
+            assertNotNull(gAuth);
+
+            AuthSessionResponse session = restTemplate.postForEntity(
+                    "/api/auth/complete-signup",
+                    new CompleteSignupRequest(
+                            gAuth.onboardingToken(),
+                            username,
+                            "Pack Rider " + i,
+                            null,
+                            "Himalayan 450",
+                            initialOptionIds
+                    ),
+                    AuthSessionResponse.class
+            ).getBody();
+            assertNotNull(session);
+
+            HttpHeaders rh = new HttpHeaders();
+            rh.setBearerAuth(session.token());
+            riderHeadersList.add(rh);
+
+            ResponseEntity<RideDetailResponse> joinRes = restTemplate.exchange(
+                    "/api/rides/" + rideId + "/join",
+                    HttpMethod.POST,
+                    new HttpEntity<>(rh),
+                    RideDetailResponse.class
+            );
+            assertEquals(HttpStatus.OK, joinRes.getStatusCode());
+            assertNotNull(joinRes.getBody());
+            assertEquals("+919876543210", joinRes.getBody().hostPhone());
+        }
+
+        // Non-host rider cannot update the trip (403 Forbidden)
+        UpdateRideRequest unauthorizedEdit = new UpdateRideRequest(
+                "Hijacked Title", null, null, null, null, null,
+                null, null, null, null, null, null, null, "Nope", null, null
+        );
+        ResponseEntity<String> forbiddenEditRes = restTemplate.exchange(
+                "/api/rides/" + rideId,
+                HttpMethod.PUT,
+                new HttpEntity<>(unauthorizedEdit, riderHeadersList.get(0)),
+                String.class
+        );
+        assertEquals(HttpStatus.FORBIDDEN, forbiddenEditRes.getStatusCode());
+
+        // 3. Host updates trip details (shifted start time + updated route + host note)
+        UpdateRideRequest hostEdit = new UpdateRideRequest(
+                null,
+                "Updated: rain liners mandatory, rollout shifted by 45 mins.",
+                "Bangalore -> Nelamangala -> Hassan -> Madikeri",
+                "chill",
+                565,
+                "2027-05-10T00:45:00Z",
+                null, null, null, null,
+                20,
+                "planned",
+                "+919876543210",
+                "Heavy rain forecast on Mysore Road — rerouting via Hassan highway.",
+                null,
+                null
+        );
+        ResponseEntity<RideDetailResponse> updatedRes = restTemplate.exchange(
+                "/api/rides/" + rideId,
+                HttpMethod.PUT,
+                new HttpEntity<>(hostEdit, hostHeaders),
+                RideDetailResponse.class
+        );
+        assertEquals(HttpStatus.OK, updatedRes.getStatusCode());
+        assertNotNull(updatedRes.getBody());
+        assertNotNull(updatedRes.getBody().latestChange());
+        assertEquals(15, updatedRes.getBody().latestChange().totalNotified());
+        assertEquals(0, updatedRes.getBody().latestChange().agreedCount());
+        assertEquals(0, updatedRes.getBody().latestChange().callbackRequestedCount());
+        assertEquals(15, updatedRes.getBody().latestChange().pendingCount());
+
+        // 4. Verify ALL 15 joined riders received their own independent PENDING TRIP_UPDATED notification
+        java.util.List<Long> riderNotificationIds = new java.util.ArrayList<>(15);
+        for (int i = 0; i < 15; i++) {
+            NotificationFeedResponse feed = restTemplate.exchange(
+                    "/api/notifications",
+                    HttpMethod.GET,
+                    new HttpEntity<>(riderHeadersList.get(i)),
+                    NotificationFeedResponse.class
+            ).getBody();
+            assertNotNull(feed);
+            assertEquals(1L, feed.unreadCount());
+            assertEquals(1L, feed.pendingActionCount());
+            assertEquals(1, feed.notifications().size());
+
+            NotificationDto notif = feed.notifications().get(0);
+            assertEquals("TRIP_UPDATED", notif.type());
+            assertEquals("PENDING", notif.agreementStatus());
+            assertEquals("+919876543210", notif.hostPhone());
+            assertEquals(
+                    "Heavy rain forecast on Mysore Road — rerouting via Hassan highway.",
+                    notif.hostNote()
+            );
+            assertFalse(notif.changes().isEmpty());
+            riderNotificationIds.add(notif.id());
+        }
+
+        // 5. Rider #1 clicks Agree -> only Rider #1 becomes AGREED; Rider #2..#15 stay PENDING
+        ResponseEntity<NotificationDto> agreeRes = restTemplate.exchange(
+                "/api/notifications/" + riderNotificationIds.get(0) + "/respond",
+                HttpMethod.POST,
+                new HttpEntity<>(new RespondNotificationRequest("AGREE", null, null), riderHeadersList.get(0)),
+                NotificationDto.class
+        );
+        assertEquals(HttpStatus.OK, agreeRes.getStatusCode());
+        assertNotNull(agreeRes.getBody());
+        assertEquals("AGREED", agreeRes.getBody().agreementStatus());
+        assertTrue(agreeRes.getBody().isRead());
+
+        // 6. Rider #2 disagrees and requests a callback -> notifies Host and populates host callback list
+        ResponseEntity<NotificationDto> callbackRes = restTemplate.exchange(
+                "/api/notifications/" + riderNotificationIds.get(1) + "/respond",
+                HttpMethod.POST,
+                new HttpEntity<>(
+                        new RespondNotificationRequest(
+                                "REQUEST_CALLBACK",
+                                "+919988776655",
+                                "Need pickup confirmation near Nelamangala toll."
+                        ),
+                        riderHeadersList.get(1)
+                ),
+                NotificationDto.class
+        );
+        assertEquals(HttpStatus.OK, callbackRes.getStatusCode());
+        assertNotNull(callbackRes.getBody());
+        assertEquals("CALLBACK_REQUESTED", callbackRes.getBody().agreementStatus());
+
+        // Rider #3 must still be PENDING
+        NotificationFeedResponse rider3Feed = restTemplate.exchange(
+                "/api/notifications",
+                HttpMethod.GET,
+                new HttpEntity<>(riderHeadersList.get(2)),
+                NotificationFeedResponse.class
+        ).getBody();
+        assertNotNull(rider3Feed);
+        assertEquals("PENDING", rider3Feed.notifications().get(0).agreementStatus());
+
+        // Host receives CALLBACK_REQUESTED notification and roll-call tally shows 1 Agreed, 1 Callback, 13 Pending
+        NotificationFeedResponse hostFeed = restTemplate.exchange(
+                "/api/notifications",
+                HttpMethod.GET,
+                new HttpEntity<>(hostHeaders),
+                NotificationFeedResponse.class
+        ).getBody();
+        assertNotNull(hostFeed);
+        assertTrue(hostFeed.notifications().stream().anyMatch(n ->
+                "CALLBACK_REQUESTED".equals(n.type())
+                        && "pack_rider_02".equals(n.actorUsername())
+                        && "+919988776655".equals(n.callbackPhone())
+        ));
+
+        RideDetailResponse hostRideView = restTemplate.exchange(
+                "/api/rides/" + rideId,
+                HttpMethod.GET,
+                new HttpEntity<>(hostHeaders),
+                RideDetailResponse.class
+        ).getBody();
+        assertNotNull(hostRideView);
+        assertEquals(1, hostRideView.latestChange().agreedCount());
+        assertEquals(1, hostRideView.latestChange().callbackRequestedCount());
+        assertEquals(13, hostRideView.latestChange().pendingCount());
+        assertEquals(1, hostRideView.latestChange().callbackRequests().size());
+        assertEquals("pack_rider_02", hostRideView.latestChange().callbackRequests().get(0).username());
+
+        // Non-host rider must NOT see other riders' private callback phone/notes
+        RideDetailResponse rider1RideView = restTemplate.exchange(
+                "/api/rides/" + rideId,
+                HttpMethod.GET,
+                new HttpEntity<>(riderHeadersList.get(0)),
+                RideDetailResponse.class
+        ).getBody();
+        assertNotNull(rider1RideView);
+        assertTrue(rider1RideView.latestChange().callbackRequests().isEmpty());
+
+        // 7. Complete the ride -> verify 24-hour grace window preserves change events initially, then purges after 24h
+        UpdateRideRequest completeReq = new UpdateRideRequest(
+                null, null, null, null, null, null,
+                null, null, null, null, null, "completed", null, null, null, null
+        );
+        ResponseEntity<RideDetailResponse> completedRes = restTemplate.exchange(
+                "/api/rides/" + rideId,
+                HttpMethod.PUT,
+                new HttpEntity<>(completeReq, hostHeaders),
+                RideDetailResponse.class
+        );
+        assertEquals(HttpStatus.OK, completedRes.getStatusCode());
+        assertEquals("completed", completedRes.getBody().ride().status());
+
+        // Within 24h grace window: scheduler must NOT purge yet
+        int purgedImmediately = cleanupScheduler.purgeExpiredCompletedRideChangeEvents();
+        assertEquals(0, purgedImmediately);
+
+        Integer eventsBeforeExpiry = jdbcTemplate.queryForObject(
+                "select count(*) from public.ride_change_events where ride_id = ?",
+                Integer.class,
+                rideId
+        );
+        assertEquals(1, eventsBeforeExpiry);
+
+        // Backdate completed_at to 25 hours ago -> scheduler purges change_events & cascades all 16 notifications
+        jdbcTemplate.update(
+                "update public.rides set completed_at = now() - interval '25 hours' where id = ?",
+                rideId
+        );
+        int purgedAfterGrace = cleanupScheduler.purgeExpiredCompletedRideChangeEvents();
+        assertEquals(1, purgedAfterGrace);
+
+        Integer eventsAfterExpiry = jdbcTemplate.queryForObject(
+                "select count(*) from public.ride_change_events where ride_id = ?",
+                Integer.class,
+                rideId
+        );
+        Integer notifsAfterExpiry = jdbcTemplate.queryForObject(
+                "select count(*) from public.notifications where ride_id = ?",
+                Integer.class,
+                rideId
+        );
+        assertEquals(0, eventsAfterExpiry);
+        assertEquals(0, notifsAfterExpiry);
     }
 }

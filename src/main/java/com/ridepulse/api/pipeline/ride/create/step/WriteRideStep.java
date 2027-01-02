@@ -44,7 +44,8 @@ public class WriteRideStep implements IPipelineStep<CreateRideContext> {
                 ctx.startLng(),
                 ctx.endLat(),
                 ctx.endLng(),
-                req.maxRiders()
+                req.maxRiders(),
+                ctx.trimmedHostPhone()
         );
         if (rideId == null) {
             throw new IllegalStateException("Failed to create ride");

@@ -6,6 +6,7 @@ import com.ridepulse.api.pipeline.core.IPipelineStep;
 import com.ridepulse.api.pipeline.core.OperationType;
 import com.ridepulse.api.pipeline.core.PipelineOrder;
 import com.ridepulse.api.pipeline.ride.join.JoinRideContext;
+import com.ridepulse.api.repository.NotificationRepository;
 import com.ridepulse.api.repository.RideRepository;
 import org.springframework.stereotype.Component;
 
@@ -16,9 +17,14 @@ import java.util.Set;
 public class AssembleJoinRideResultStep implements IPipelineStep<JoinRideContext> {
 
     private final RideRepository rideRepository;
+    private final NotificationRepository notificationRepository;
 
-    public AssembleJoinRideResultStep(RideRepository rideRepository) {
+    public AssembleJoinRideResultStep(
+            RideRepository rideRepository,
+            NotificationRepository notificationRepository
+    ) {
         this.rideRepository = rideRepository;
+        this.notificationRepository = notificationRepository;
     }
 
     @Override
@@ -38,7 +44,11 @@ public class AssembleJoinRideResultStep implements IPipelineStep<JoinRideContext
         ctx.setResult(new RideDetailResponse(
                 summary,
                 rideRepository.findRideParticipants(ctx.rideId()),
-                rideRepository.findRideStops(ctx.rideId())
+                rideRepository.findRideStops(ctx.rideId()),
+                rideRepository.findVisibleHostPhone(ctx.rideId(), ctx.callerRiderId()),
+                notificationRepository
+                        .findLatestChangeSummaryForRide(ctx.rideId(), ctx.callerRiderId(), summary.creatorId())
+                        .orElse(null)
         ));
     }
 }

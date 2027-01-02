@@ -1,9 +1,11 @@
 package com.ridepulse.api.service;
 
+import com.ridepulse.api.dto.ApiDtos.RideChangeSummaryDto;
 import com.ridepulse.api.dto.ApiDtos.RideDetailResponse;
 import com.ridepulse.api.dto.ApiDtos.RideParticipantDto;
 import com.ridepulse.api.dto.ApiDtos.RideStopDto;
 import com.ridepulse.api.dto.ApiDtos.RideSummaryDto;
+import com.ridepulse.api.repository.NotificationRepository;
 import com.ridepulse.api.repository.RideRepository;
 import com.ridepulse.api.security.AuthResolver;
 import org.springframework.stereotype.Service;
@@ -18,13 +20,16 @@ public class RideService {
 
     private final AuthResolver authResolver;
     private final RideRepository rideRepository;
+    private final NotificationRepository notificationRepository;
 
     public RideService(
             AuthResolver authResolver,
-            RideRepository rideRepository
+            RideRepository rideRepository,
+            NotificationRepository notificationRepository
     ) {
         this.authResolver = authResolver;
         this.rideRepository = rideRepository;
+        this.notificationRepository = notificationRepository;
     }
 
     @Transactional(readOnly = true)
@@ -46,6 +51,10 @@ public class RideService {
                 .orElseThrow(() -> new NoSuchElementException("Ride not found"));
         List<RideParticipantDto> participants = rideRepository.findRideParticipants(rideId);
         List<RideStopDto> stops = rideRepository.findRideStops(rideId);
-        return new RideDetailResponse(summary, participants, stops);
+        String visibleHostPhone = rideRepository.findVisibleHostPhone(rideId, viewerRiderId);
+        RideChangeSummaryDto latestChange = notificationRepository
+                .findLatestChangeSummaryForRide(rideId, viewerRiderId, summary.creatorId())
+                .orElse(null);
+        return new RideDetailResponse(summary, participants, stops, visibleHostPhone, latestChange);
     }
 }
