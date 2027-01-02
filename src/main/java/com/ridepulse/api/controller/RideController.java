@@ -3,6 +3,12 @@ package com.ridepulse.api.controller;
 import com.ridepulse.api.dto.ApiDtos.CreateRideRequest;
 import com.ridepulse.api.dto.ApiDtos.RideDetailResponse;
 import com.ridepulse.api.dto.ApiDtos.RideSummaryDto;
+import com.ridepulse.api.pipeline.core.OperationType;
+import com.ridepulse.api.pipeline.core.WriteOperation;
+import com.ridepulse.api.pipeline.core.WritePipelineOrchestrator;
+import com.ridepulse.api.pipeline.ride.create.CreateRideCommand;
+import com.ridepulse.api.pipeline.ride.join.JoinRideCommand;
+import com.ridepulse.api.pipeline.ride.leave.LeaveRideCommand;
 import com.ridepulse.api.service.RideService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -23,9 +29,14 @@ import java.util.List;
 public class RideController {
 
     private final RideService rideService;
+    private final WritePipelineOrchestrator writePipeline;
 
-    public RideController(RideService rideService) {
+    public RideController(
+            RideService rideService,
+            WritePipelineOrchestrator writePipeline
+    ) {
         this.rideService = rideService;
+        this.writePipeline = writePipeline;
     }
 
     @GetMapping
@@ -46,27 +57,41 @@ public class RideController {
     }
 
     @PostMapping
+    @WriteOperation(OperationType.CREATE_RIDE)
     public ResponseEntity<RideDetailResponse> createRide(
             @RequestHeader(value = "Authorization", required = false) String authHeader,
             @RequestBody CreateRideRequest request
     ) {
-        RideDetailResponse created = rideService.createRide(authHeader, request);
+        RideDetailResponse created = writePipeline.execute(
+                OperationType.CREATE_RIDE,
+                new CreateRideCommand(authHeader, request)
+        );
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
     @PostMapping("/{rideId}/join")
+    @WriteOperation(OperationType.JOIN_RIDE)
     public ResponseEntity<RideDetailResponse> joinRide(
             @PathVariable Long rideId,
             @RequestHeader(value = "Authorization", required = false) String authHeader
     ) {
-        return ResponseEntity.ok(rideService.joinRide(rideId, authHeader));
+        RideDetailResponse detail = writePipeline.execute(
+                OperationType.JOIN_RIDE,
+                new JoinRideCommand(authHeader, rideId)
+        );
+        return ResponseEntity.ok(detail);
     }
 
     @DeleteMapping("/{rideId}/join")
+    @WriteOperation(OperationType.LEAVE_RIDE)
     public ResponseEntity<RideDetailResponse> leaveRide(
             @PathVariable Long rideId,
             @RequestHeader(value = "Authorization", required = false) String authHeader
     ) {
-        return ResponseEntity.ok(rideService.leaveRide(rideId, authHeader));
+        RideDetailResponse detail = writePipeline.execute(
+                OperationType.LEAVE_RIDE,
+                new LeaveRideCommand(authHeader, rideId)
+        );
+        return ResponseEntity.ok(detail);
     }
 }

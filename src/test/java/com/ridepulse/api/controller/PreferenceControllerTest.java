@@ -2,12 +2,8 @@ package com.ridepulse.api.controller;
 
 import com.ridepulse.api.dto.ApiDtos.PreferenceCategoryDto;
 import com.ridepulse.api.dto.ApiDtos.PreferenceOptionDto;
-import com.ridepulse.api.pipeline.core.RecordingTransactionManager;
-import com.ridepulse.api.pipeline.core.TransactionalWritePipeline;
-import com.ridepulse.api.pipeline.core.ValidatorFactory;
-import com.ridepulse.api.pipeline.preference.AddPreferenceOptionPipelineConfig;
+import com.ridepulse.api.pipeline.core.WritePipelineOrchestrator;
 import com.ridepulse.api.repository.PreferenceRepository;
-import com.ridepulse.api.security.AuthResolver;
 import com.ridepulse.api.service.PreferenceService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,13 +20,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(PreferenceController.class)
-@Import({
-        PreferenceService.class,
-        TransactionalWritePipeline.class,
-        ValidatorFactory.class,
-        AddPreferenceOptionPipelineConfig.class,
-        RecordingTransactionManager.class
-})
+@Import(PreferenceService.class)
 class PreferenceControllerTest {
 
     @Autowired
@@ -40,7 +30,7 @@ class PreferenceControllerTest {
     private PreferenceRepository preferenceRepository;
 
     @MockitoBean
-    private AuthResolver authResolver;
+    private WritePipelineOrchestrator writePipeline;
 
     @Test
     void getCatalogReturnsTwoLevelCategoriesAndOptionsWithNumericIds() throws Exception {

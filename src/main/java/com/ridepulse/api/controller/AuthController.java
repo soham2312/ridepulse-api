@@ -4,6 +4,10 @@ import com.ridepulse.api.dto.ApiDtos.AuthSessionResponse;
 import com.ridepulse.api.dto.ApiDtos.CompleteSignupRequest;
 import com.ridepulse.api.dto.ApiDtos.GoogleAuthRequest;
 import com.ridepulse.api.dto.ApiDtos.GoogleAuthResponse;
+import com.ridepulse.api.pipeline.auth.signup.CompleteSignupCommand;
+import com.ridepulse.api.pipeline.core.OperationType;
+import com.ridepulse.api.pipeline.core.WriteOperation;
+import com.ridepulse.api.pipeline.core.WritePipelineOrchestrator;
 import com.ridepulse.api.service.AuthService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -17,9 +21,14 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private final AuthService authService;
+    private final WritePipelineOrchestrator writePipeline;
 
-    public AuthController(AuthService authService) {
+    public AuthController(
+            AuthService authService,
+            WritePipelineOrchestrator writePipeline
+    ) {
         this.authService = authService;
+        this.writePipeline = writePipeline;
     }
 
     @PostMapping("/google")
@@ -28,8 +37,12 @@ public class AuthController {
     }
 
     @PostMapping("/complete-signup")
+    @WriteOperation(OperationType.COMPLETE_SIGNUP)
     public ResponseEntity<AuthSessionResponse> completeSignup(@RequestBody CompleteSignupRequest request) {
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(authService.completeSignup(request));
+        AuthSessionResponse session = writePipeline.execute(
+                OperationType.COMPLETE_SIGNUP,
+                new CompleteSignupCommand(request)
+        );
+        return ResponseEntity.status(HttpStatus.CREATED).body(session);
     }
 }

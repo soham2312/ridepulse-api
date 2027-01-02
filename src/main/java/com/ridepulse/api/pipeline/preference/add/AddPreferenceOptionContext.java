@@ -1,4 +1,4 @@
-package com.ridepulse.api.pipeline.preference;
+package com.ridepulse.api.pipeline.preference.add;
 
 import com.ridepulse.api.dto.ApiDtos.CreateOptionRequest;
 import com.ridepulse.api.dto.ApiDtos.PreferenceOptionDto;
@@ -13,23 +13,17 @@ public final class AddPreferenceOptionContext extends BasePipelineContext<Create
     private final String categoryCode;
     private final CreateOptionRequest request;
 
-    // Populated in BUILD_CONTEXT (100)
     private String trimmedName;
     private String slugifiedCode;
     private String description;
 
-    // Populated in FETCH_DATA (200)
     private Optional<Long> categoryId = Optional.empty();
     private Optional<PreferenceOptionDto> existingOption = Optional.empty();
 
-    public AddPreferenceOptionContext(
-            Long callerRiderId,
-            String categoryCode,
-            CreateOptionRequest request
-    ) {
-        super(OperationType.ADD_PREFERENCE_OPTION, callerRiderId);
-        this.categoryCode = categoryCode;
-        this.request = request;
+    public AddPreferenceOptionContext(AddPreferenceOptionCommand command) {
+        super(OperationType.ADD_PREFERENCE_OPTION, command.authHeader());
+        this.categoryCode = command.categoryCode();
+        this.request = command.request();
     }
 
     public String categoryCode() { return categoryCode; }

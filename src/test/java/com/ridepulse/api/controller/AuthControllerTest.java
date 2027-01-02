@@ -3,10 +3,12 @@ package com.ridepulse.api.controller;
 import com.ridepulse.api.dto.ApiDtos.GoogleUserInfo;
 import com.ridepulse.api.dto.ApiDtos.RiderPreferenceDto;
 import com.ridepulse.api.dto.ApiDtos.RiderSummaryDto;
-import com.ridepulse.api.pipeline.auth.CompleteSignupPipelineConfig;
+import com.ridepulse.api.pipeline.auth.signup.CompleteSignupPipeline;
+import com.ridepulse.api.pipeline.auth.signup.CompleteSignupValidators;
 import com.ridepulse.api.pipeline.core.RecordingTransactionManager;
-import com.ridepulse.api.pipeline.core.TransactionalWritePipeline;
+import com.ridepulse.api.pipeline.core.ValidationStep;
 import com.ridepulse.api.pipeline.core.ValidatorFactory;
+import com.ridepulse.api.pipeline.core.WritePipelineOrchestrator;
 import com.ridepulse.api.repository.PreferenceRepository;
 import com.ridepulse.api.repository.RiderRepository;
 import com.ridepulse.api.security.GoogleTokenVerifier;
@@ -33,9 +35,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(AuthController.class)
 @Import({
         AuthService.class,
-        TransactionalWritePipeline.class,
+        WritePipelineOrchestrator.class,
         ValidatorFactory.class,
-        CompleteSignupPipelineConfig.class,
+        ValidationStep.class,
+        CompleteSignupPipeline.class,
+        CompleteSignupValidators.class,
         RecordingTransactionManager.class
 })
 class AuthControllerTest {

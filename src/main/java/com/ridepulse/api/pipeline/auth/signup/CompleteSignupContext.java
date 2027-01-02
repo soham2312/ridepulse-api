@@ -1,8 +1,8 @@
-package com.ridepulse.api.pipeline.auth;
+package com.ridepulse.api.pipeline.auth.signup;
 
+import com.ridepulse.api.dto.ApiDtos.AuthSessionResponse;
 import com.ridepulse.api.dto.ApiDtos.CompleteSignupRequest;
 import com.ridepulse.api.dto.ApiDtos.GoogleUserInfo;
-import com.ridepulse.api.dto.ApiDtos.RiderProfileResponse;
 import com.ridepulse.api.dto.ApiDtos.RiderSummaryDto;
 import com.ridepulse.api.pipeline.core.BasePipelineContext;
 import com.ridepulse.api.pipeline.core.OperationType;
@@ -10,35 +10,35 @@ import com.ridepulse.api.pipeline.core.OperationType;
 import java.util.List;
 import java.util.Optional;
 
-public final class CompleteSignupContext extends BasePipelineContext<RiderProfileResponse> {
+public final class CompleteSignupContext extends BasePipelineContext<AuthSessionResponse> {
 
-    private final GoogleUserInfo googleUser;
     private final CompleteSignupRequest request;
 
-    // Populated in BUILD_CONTEXT (100)
+    private GoogleUserInfo googleUser;
     private String rawUsername;
     private String rawAvatarInput;
     private List<Long> uniqueOptionIds = List.of();
 
-    // Populated in FETCH_DATA (200)
     private Optional<RiderSummaryDto> existingRider = Optional.empty();
     private boolean usernameTaken;
     private int activeOptionCount;
 
-    // Populated in PROCESS_AND_CALCULATE (400)
     private String normalizedUsername;
     private String resolvedDisplayName;
     private String resolvedAvatarUrl;
     private String resolvedBikeModel;
 
-    public CompleteSignupContext(GoogleUserInfo googleUser, CompleteSignupRequest request) {
+    private Long persistedRiderId;
+
+    public CompleteSignupContext(CompleteSignupCommand command) {
         super(OperationType.COMPLETE_SIGNUP, null);
-        this.googleUser = googleUser;
-        this.request = request;
+        this.request = command.request();
     }
 
-    public GoogleUserInfo googleUser() { return googleUser; }
     public CompleteSignupRequest request() { return request; }
+
+    public GoogleUserInfo googleUser() { return googleUser; }
+    public void setGoogleUser(GoogleUserInfo googleUser) { this.googleUser = googleUser; }
 
     public String rawUsername() { return rawUsername; }
     public void setRawUsername(String rawUsername) { this.rawUsername = rawUsername; }
@@ -69,4 +69,7 @@ public final class CompleteSignupContext extends BasePipelineContext<RiderProfil
 
     public String resolvedBikeModel() { return resolvedBikeModel; }
     public void setResolvedBikeModel(String resolvedBikeModel) { this.resolvedBikeModel = resolvedBikeModel; }
+
+    public Long persistedRiderId() { return persistedRiderId; }
+    public void setPersistedRiderId(Long persistedRiderId) { this.persistedRiderId = persistedRiderId; }
 }

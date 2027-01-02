@@ -5,12 +5,7 @@ import com.ridepulse.api.dto.ApiDtos.RideSummaryDto;
 import com.ridepulse.api.dto.ApiDtos.RiderPreferenceDto;
 import com.ridepulse.api.dto.ApiDtos.RiderProfileResponse;
 import com.ridepulse.api.dto.ApiDtos.RiderSummaryDto;
-import com.ridepulse.api.dto.ApiDtos.UpdatePreferencesRequest;
-import com.ridepulse.api.dto.ApiDtos.UpdateRiderRequest;
 import com.ridepulse.api.dto.ApiDtos.UsernameAvailabilityResponse;
-import com.ridepulse.api.pipeline.core.TransactionalWritePipeline;
-import com.ridepulse.api.pipeline.rider.UpdateRiderPreferencesContext;
-import com.ridepulse.api.pipeline.rider.UpdateRiderProfileContext;
 import com.ridepulse.api.repository.RideRepository;
 import com.ridepulse.api.repository.RiderRepository;
 import com.ridepulse.api.security.AuthResolver;
@@ -27,18 +22,15 @@ public class RiderService {
     private final AuthResolver authResolver;
     private final RiderRepository riderRepository;
     private final RideRepository rideRepository;
-    private final TransactionalWritePipeline writePipeline;
 
     public RiderService(
             AuthResolver authResolver,
             RiderRepository riderRepository,
-            RideRepository rideRepository,
-            TransactionalWritePipeline writePipeline
+            RideRepository rideRepository
     ) {
         this.authResolver = authResolver;
         this.riderRepository = riderRepository;
         this.rideRepository = rideRepository;
-        this.writePipeline = writePipeline;
     }
 
     @Transactional(readOnly = true)
@@ -104,28 +96,10 @@ public class RiderService {
         return toProfileResponse(rider, prefs);
     }
 
-    public RiderProfileResponse updateCurrentRider(String authHeader, UpdateRiderRequest request) {
-        Long callerRiderId = authResolver.requireRiderId(authHeader);
-        UpdateRiderProfileContext initialContext = new UpdateRiderProfileContext(callerRiderId, request);
-        return writePipeline.execute(initialContext);
-    }
-
     @Transactional(readOnly = true)
     public List<RiderPreferenceDto> getMyPreferences(String authHeader) {
         Long riderId = authResolver.requireRiderId(authHeader);
         return riderRepository.findRiderPreferences(riderId);
-    }
-
-    public List<RiderPreferenceDto> updateMyPreferences(
-            String authHeader,
-            UpdatePreferencesRequest request
-    ) {
-        Long callerRiderId = authResolver.requireRiderId(authHeader);
-        UpdateRiderPreferencesContext initialContext = new UpdateRiderPreferencesContext(
-                callerRiderId,
-                request != null ? request.optionIds() : List.of()
-        );
-        return writePipeline.execute(initialContext);
     }
 
     public static RiderProfileResponse toProfileResponse(

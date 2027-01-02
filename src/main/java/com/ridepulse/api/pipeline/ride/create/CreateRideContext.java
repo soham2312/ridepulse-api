@@ -1,7 +1,8 @@
-package com.ridepulse.api.pipeline.ride;
+package com.ridepulse.api.pipeline.ride.create;
 
 import com.ridepulse.api.dto.ApiDtos.CreateRideRequest;
 import com.ridepulse.api.dto.ApiDtos.RideDetailResponse;
+import com.ridepulse.api.dto.ApiDtos.RideStopDto;
 import com.ridepulse.api.dto.ApiDtos.RiderSummaryDto;
 import com.ridepulse.api.pipeline.core.BasePipelineContext;
 import com.ridepulse.api.pipeline.core.OperationType;
@@ -15,18 +16,18 @@ public final class CreateRideContext extends BasePipelineContext<RideDetailRespo
 
     private final CreateRideRequest request;
 
-    // Populated in BUILD_CONTEXT (100)
+    // Built in BuildContextStep
     private String trimmedTitle;
     private String trimmedDescription;
     private String trimmedRouteSummary;
     private String rawStartTime;
     private List<Long> uniqueOptionIds = List.of();
 
-    // Populated in FETCH_DATA (200)
+    // Fetched in FetchDataStep
     private Optional<RiderSummaryDto> hostRider = Optional.empty();
     private List<String> activeOptionCodes = List.of();
 
-    // Populated in PROCESS_AND_CALCULATE (400)
+    // Calculated in CalculateStep
     private Instant parsedStartTime;
     private String normalizedRideStyle;
     private double startLat;
@@ -35,9 +36,14 @@ public final class CreateRideContext extends BasePipelineContext<RideDetailRespo
     private double endLng;
     private List<PreparedStopRow> preparedStops = List.of();
 
-    public CreateRideContext(Long callerRiderId, CreateRideRequest request) {
-        super(OperationType.CREATE_RIDE, callerRiderId);
-        this.request = request;
+    // Populated by fine-grained persistence steps
+    private Long createdRideId;
+    private String hostJoinedAt;
+    private List<RideStopDto> insertedStops = List.of();
+
+    public CreateRideContext(CreateRideCommand command) {
+        super(OperationType.CREATE_RIDE, command.authHeader());
+        this.request = command.request();
     }
 
     public CreateRideRequest request() { return request; }
@@ -83,4 +89,13 @@ public final class CreateRideContext extends BasePipelineContext<RideDetailRespo
 
     public List<PreparedStopRow> preparedStops() { return preparedStops; }
     public void setPreparedStops(List<PreparedStopRow> preparedStops) { this.preparedStops = preparedStops; }
+
+    public Long createdRideId() { return createdRideId; }
+    public void setCreatedRideId(Long createdRideId) { this.createdRideId = createdRideId; }
+
+    public String hostJoinedAt() { return hostJoinedAt; }
+    public void setHostJoinedAt(String hostJoinedAt) { this.hostJoinedAt = hostJoinedAt; }
+
+    public List<RideStopDto> insertedStops() { return insertedStops; }
+    public void setInsertedStops(List<RideStopDto> insertedStops) { this.insertedStops = insertedStops; }
 }

@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
- * Factory registry that discovers all {@link IValidator} beans, groups them by
+ * Factory that collects all {@link IValidator} implementations, indexes them by
  * {@link OperationType}, and returns them sorted in ascending {@link IValidator#order()}.
  */
 @Component
@@ -23,7 +23,7 @@ public class ValidatorFactory {
             validators.stream()
                     .sorted(Comparator.comparingInt(IValidator::order))
                     .collect(Collectors.groupingBy(
-                            IValidator::supportedOperation,
+                            IValidator::operationType,
                             () -> new EnumMap<>(OperationType.class),
                             Collectors.toList()
                     ))
@@ -38,7 +38,7 @@ public class ValidatorFactory {
         return (List<IValidator<C>>) (List<?>) raw;
     }
 
-    public <C extends BasePipelineContext<?>> void validateAll(C context) {
+    public <C extends BasePipelineContext<?>> void validate(C context) {
         for (IValidator<C> validator : getValidators(context.operationType())) {
             validator.validate(context);
         }

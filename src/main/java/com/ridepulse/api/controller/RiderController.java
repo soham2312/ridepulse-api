@@ -6,6 +6,11 @@ import com.ridepulse.api.dto.ApiDtos.RiderProfileResponse;
 import com.ridepulse.api.dto.ApiDtos.UpdatePreferencesRequest;
 import com.ridepulse.api.dto.ApiDtos.UpdateRiderRequest;
 import com.ridepulse.api.dto.ApiDtos.UsernameAvailabilityResponse;
+import com.ridepulse.api.pipeline.core.OperationType;
+import com.ridepulse.api.pipeline.core.WriteOperation;
+import com.ridepulse.api.pipeline.core.WritePipelineOrchestrator;
+import com.ridepulse.api.pipeline.rider.prefs.UpdateRiderPreferencesCommand;
+import com.ridepulse.api.pipeline.rider.profile.UpdateRiderProfileCommand;
 import com.ridepulse.api.service.RiderService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -24,9 +29,14 @@ import java.util.List;
 public class RiderController {
 
     private final RiderService riderService;
+    private final WritePipelineOrchestrator writePipeline;
 
-    public RiderController(RiderService riderService) {
+    public RiderController(
+            RiderService riderService,
+            WritePipelineOrchestrator writePipeline
+    ) {
         this.riderService = riderService;
+        this.writePipeline = writePipeline;
     }
 
     @GetMapping("/check-username")
@@ -53,11 +63,16 @@ public class RiderController {
     }
 
     @PutMapping("/me")
+    @WriteOperation(OperationType.UPDATE_RIDER_PROFILE)
     public ResponseEntity<RiderProfileResponse> updateMe(
             @RequestHeader(value = "Authorization", required = false) String authHeader,
             @RequestBody UpdateRiderRequest request
     ) {
-        return ResponseEntity.ok(riderService.updateCurrentRider(authHeader, request));
+        RiderProfileResponse updated = writePipeline.execute(
+                OperationType.UPDATE_RIDER_PROFILE,
+                new UpdateRiderProfileCommand(authHeader, request)
+        );
+        return ResponseEntity.ok(updated);
     }
 
     @GetMapping("/me/preferences")
@@ -68,10 +83,15 @@ public class RiderController {
     }
 
     @PutMapping("/me/preferences")
+    @WriteOperation(OperationType.UPDATE_RIDER_PREFERENCES)
     public ResponseEntity<List<RiderPreferenceDto>> updateMyPreferences(
             @RequestHeader(value = "Authorization", required = false) String authHeader,
             @RequestBody UpdatePreferencesRequest request
     ) {
-        return ResponseEntity.ok(riderService.updateMyPreferences(authHeader, request));
+        List<RiderPreferenceDto> prefs = writePipeline.execute(
+                OperationType.UPDATE_RIDER_PREFERENCES,
+                new UpdateRiderPreferencesCommand(authHeader, request)
+        );
+        return ResponseEntity.ok(prefs);
     }
 }

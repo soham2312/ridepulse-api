@@ -1,7 +1,5 @@
 package com.ridepulse.api.service;
 
-import com.ridepulse.api.dto.ApiDtos.AuthSessionResponse;
-import com.ridepulse.api.dto.ApiDtos.CompleteSignupRequest;
 import com.ridepulse.api.dto.ApiDtos.GoogleAuthRequest;
 import com.ridepulse.api.dto.ApiDtos.GoogleAuthResponse;
 import com.ridepulse.api.dto.ApiDtos.GooglePrefillDto;
@@ -9,13 +7,12 @@ import com.ridepulse.api.dto.ApiDtos.GoogleUserInfo;
 import com.ridepulse.api.dto.ApiDtos.RiderPreferenceDto;
 import com.ridepulse.api.dto.ApiDtos.RiderProfileResponse;
 import com.ridepulse.api.dto.ApiDtos.RiderSummaryDto;
-import com.ridepulse.api.pipeline.auth.CompleteSignupContext;
-import com.ridepulse.api.pipeline.core.TransactionalWritePipeline;
 import com.ridepulse.api.repository.RiderRepository;
 import com.ridepulse.api.security.GoogleTokenVerifier;
 import com.ridepulse.api.security.JwtService;
 import com.ridepulse.api.validation.RiderValidator;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
@@ -29,20 +26,18 @@ public class AuthService {
     private final GoogleTokenVerifier googleTokenVerifier;
     private final JwtService jwtService;
     private final RiderRepository riderRepository;
-    private final TransactionalWritePipeline writePipeline;
 
     public AuthService(
             GoogleTokenVerifier googleTokenVerifier,
             JwtService jwtService,
-            RiderRepository riderRepository,
-            TransactionalWritePipeline writePipeline
+            RiderRepository riderRepository
     ) {
         this.googleTokenVerifier = googleTokenVerifier;
         this.jwtService = jwtService;
         this.riderRepository = riderRepository;
-        this.writePipeline = writePipeline;
     }
 
+    @Transactional(readOnly = true)
     public GoogleAuthResponse loginWithGoogle(GoogleAuthRequest request) {
         GoogleUserInfo googleUser = googleTokenVerifier.verify(request.idToken(), request.accessToken());
         Optional<RiderSummaryDto> existing = riderRepository.findByGoogleSub(googleUser.sub());
@@ -85,15 +80,5 @@ public class AuthService {
                 onboardingToken,
                 prefill
         );
-    }
-
-    public AuthSessionResponse completeSignup(CompleteSignupRequest request) {
-        GoogleUserInfo googleUser = jwtService.verifyOnboardingToken(
-                request != null ? request.onboardingToken() : null
-        );
-        CompleteSignupContext initialContext = new CompleteSignupContext(googleUser, request);
-        RiderProfileResponse created = writePipeline.execute(initialContext);
-        String accessToken = jwtService.createToken(created.id(), created.username());
-        return new AuthSessionResponse(accessToken, created);
     }
 }
