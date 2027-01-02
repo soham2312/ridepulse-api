@@ -43,13 +43,13 @@ public class AddPreferenceOptionPipeline
     }
 
     @Override
-    public List<IPipelineStep<? super AddPreferenceOptionContext>> steps() {
+    public List<IPipelineStep<AddPreferenceOptionContext>> steps() {
         return List.of(
-                authenticateCallerStep,    // 1. Authenticate caller riderId
-                this::buildContext,        // 2. Build & slugify option fields
-                this::fetchData,           // 3. Fetch active category & check existing option
-                validationStep,            // 4. Run ordered IValidators via ValidatorFactory
-                this::persistOption        // 5. Fine-grained write: public.preference_options
+                authenticateCallerStep::execute, // 1. Authenticate caller riderId
+                this::buildContext,              // 2. Build & slugify option fields
+                this::fetchData,                 // 3. Fetch active category & check existing option
+                validationStep::execute,         // 4. Run ordered IValidators via ValidatorFactory
+                this::persistOption              // 5. Fine-grained write: public.preference_options
         );
     }
 

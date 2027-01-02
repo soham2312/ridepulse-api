@@ -46,15 +46,15 @@ public class UpdateRiderProfilePipeline
     }
 
     @Override
-    public List<IPipelineStep<? super UpdateRiderProfileContext>> steps() {
+    public List<IPipelineStep<UpdateRiderProfileContext>> steps() {
         return List.of(
-                authenticateCallerStep,    // 1. Authenticate caller riderId
-                this::buildContext,        // 2. Extract requested profile updates
-                this::fetchData,           // 3. Fetch current rider & username conflict
-                validationStep,            // 4. Run ordered IValidators via ValidatorFactory
-                this::calculateProfile,    // 5. Merge & normalize profile fields
-                this::persistProfile,      // 6. Fine-grained write: public.riders
-                this::assembleResult       // 7. Reload updated profile + preferences
+                authenticateCallerStep::execute, // 1. Authenticate caller riderId
+                this::buildContext,              // 2. Extract requested profile updates
+                this::fetchData,                 // 3. Fetch current rider & username conflict
+                validationStep::execute,         // 4. Run ordered IValidators via ValidatorFactory
+                this::calculateProfile,          // 5. Merge & normalize profile fields
+                this::persistProfile,            // 6. Fine-grained write: public.riders
+                this::assembleResult             // 7. Reload updated profile + preferences
         );
     }
 

@@ -63,11 +63,11 @@ class WritePipelineOrchestratorTest {
             }
 
             @Override
-            public List<IPipelineStep<? super SampleContext>> steps() {
+            public List<IPipelineStep<SampleContext>> steps() {
                 return List.of(
                         ctx -> executedOrder.add("build"),
                         ctx -> executedOrder.add("fetch"),
-                        validationStep,
+                        validationStep::execute,
                         ctx -> executedOrder.add("calculate"),
                         ctx -> {
                             executedOrder.add("persist");
@@ -124,10 +124,10 @@ class WritePipelineOrchestratorTest {
             }
 
             @Override
-            public List<IPipelineStep<? super SampleContext>> steps() {
+            public List<IPipelineStep<SampleContext>> steps() {
                 return List.of(
                         ctx -> executedOrder.add("fetch"),
-                        validationStep,
+                        validationStep::execute,
                         ctx -> executedOrder.add("persist-should-not-run")
                 );
             }
@@ -167,7 +167,7 @@ class WritePipelineOrchestratorTest {
             }
 
             @Override
-            public List<IPipelineStep<? super SampleContext>> steps() {
+            public List<IPipelineStep<SampleContext>> steps() {
                 return List.of(
                         ctx -> executedOrder.add("write:table-a"),
                         ctx -> {

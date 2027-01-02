@@ -63,7 +63,7 @@ public class WritePipelineOrchestrator {
         return writeTransactionTemplate.execute(status -> {
             CTX context = pipeline.initContext(command);
             try {
-                for (IPipelineStep<? super CTX> step : pipeline.steps()) {
+                for (IPipelineStep<CTX> step : pipeline.steps()) {
                     step.execute(context);
                 }
                 long elapsedMs = (System.nanoTime() - startedNs) / 1_000_000L;

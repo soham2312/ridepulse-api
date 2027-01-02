@@ -68,12 +68,12 @@ public class CreateRidePipeline
     }
 
     @Override
-    public List<IPipelineStep<? super CreateRideContext>> steps() {
+    public List<IPipelineStep<CreateRideContext>> steps() {
         return List.of(
-                authenticateCallerStep,          // 1. Authenticate caller riderId
+                authenticateCallerStep::execute, // 1. Authenticate caller riderId
                 this::buildContext,              // 2. Build & normalize context fields
                 this::fetchData,                 // 3. Fetch host rider & active preference options
-                validationStep,                  // 4. Run ordered IValidators via ValidatorFactory
+                validationStep::execute,         // 4. Run ordered IValidators via ValidatorFactory
                 this::calculateAndProcess,       // 5. Calculate coordinates, style & stop rows
                 this::insertRide,                // 6a. Fine-grained write: public.rides
                 this::insertHostParticipant,     // 6b. Fine-grained write: public.ride_participants

@@ -44,15 +44,15 @@ public class UpdateRiderPreferencesPipeline
     }
 
     @Override
-    public List<IPipelineStep<? super UpdateRiderPreferencesContext>> steps() {
+    public List<IPipelineStep<UpdateRiderPreferencesContext>> steps() {
         return List.of(
-                authenticateCallerStep,        // 1. Authenticate caller riderId
-                this::buildContext,            // 2. Deduplicate requested option IDs
-                this::fetchData,               // 3. Verify active option IDs in DB
-                validationStep,                // 4. Run ordered IValidators via ValidatorFactory
-                this::replacePreferences,      // 5a. Fine-grained write: public.rider_preferences
-                this::markOnboardingCompleted, // 5b. Fine-grained write: public.riders
-                this::assembleResult           // 6. Read back updated preferences
+                authenticateCallerStep::execute, // 1. Authenticate caller riderId
+                this::buildContext,              // 2. Deduplicate requested option IDs
+                this::fetchData,                 // 3. Verify active option IDs in DB
+                validationStep::execute,         // 4. Run ordered IValidators via ValidatorFactory
+                this::replacePreferences,        // 5a. Fine-grained write: public.rider_preferences
+                this::markOnboardingCompleted,   // 5b. Fine-grained write: public.riders
+                this::assembleResult             // 6. Read back updated preferences
         );
     }
 

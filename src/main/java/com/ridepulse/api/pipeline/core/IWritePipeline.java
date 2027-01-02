@@ -16,5 +16,5 @@ public interface IWritePipeline<CMD, CTX extends BasePipelineContext<RES>, RES> 
 
     CTX initContext(CMD command);
 
-    List<IPipelineStep<? super CTX>> steps();
+    List<IPipelineStep<CTX>> steps();
 }

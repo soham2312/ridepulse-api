@@ -52,11 +52,11 @@ public class CompleteSignupPipeline
     }
 
     @Override
-    public List<IPipelineStep<? super CompleteSignupContext>> steps() {
+    public List<IPipelineStep<CompleteSignupContext>> steps() {
         return List.of(
                 this::verifyOnboardingTokenAndBuildContext, // 1. Verify onboarding token & build context
                 this::fetchData,                            // 2. Fetch existing rider, username conflict & option count
-                validationStep,                             // 3. Run ordered IValidators via ValidatorFactory
+                validationStep::execute,                    // 3. Run ordered IValidators via ValidatorFactory
                 this::calculateProfileFields,               // 4. Normalize handle, displayName, avatar & bike
                 this::persistRiderAccount,                  // 5a. Fine-grained write: public.riders
                 this::persistRiderPreferences,              // 5b. Fine-grained write: public.rider_preferences

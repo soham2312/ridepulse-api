@@ -42,14 +42,14 @@ public class JoinRidePipeline
     }
 
     @Override
-    public List<IPipelineStep<? super JoinRideContext>> steps() {
+    public List<IPipelineStep<JoinRideContext>> steps() {
         return List.of(
-                authenticateCallerStep,    // 1. Authenticate caller riderId
-                this::fetchData,           // 2. Fetch existing ride summary
-                validationStep,            // 3. Run ordered IValidators via ValidatorFactory
-                this::calculateJoinState,  // 4. Determine if participant upsert is needed
-                this::upsertParticipant,   // 5. Fine-grained write: public.ride_participants
-                this::assembleResult       // 6. Load updated RideDetailResponse
+                authenticateCallerStep::execute, // 1. Authenticate caller riderId
+                this::fetchData,                 // 2. Fetch existing ride summary
+                validationStep::execute,         // 3. Run ordered IValidators via ValidatorFactory
+                this::calculateJoinState,        // 4. Determine if participant upsert is needed
+                this::upsertParticipant,         // 5. Fine-grained write: public.ride_participants
+                this::assembleResult             // 6. Load updated RideDetailResponse
         );
     }
 

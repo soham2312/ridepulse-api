@@ -42,13 +42,13 @@ public class LeaveRidePipeline
     }
 
     @Override
-    public List<IPipelineStep<? super LeaveRideContext>> steps() {
+    public List<IPipelineStep<LeaveRideContext>> steps() {
         return List.of(
-                authenticateCallerStep,    // 1. Authenticate caller riderId
-                this::fetchData,           // 2. Fetch existing ride summary
-                validationStep,            // 3. Run ordered IValidators via ValidatorFactory
-                this::markLeft,            // 4. Fine-grained write: public.ride_participants
-                this::assembleResult       // 5. Load updated RideDetailResponse
+                authenticateCallerStep::execute, // 1. Authenticate caller riderId
+                this::fetchData,                 // 2. Fetch existing ride summary
+                validationStep::execute,         // 3. Run ordered IValidators via ValidatorFactory
+                this::markLeft,                  // 4. Fine-grained write: public.ride_participants
+                this::assembleResult             // 5. Load updated RideDetailResponse
         );
     }
 
