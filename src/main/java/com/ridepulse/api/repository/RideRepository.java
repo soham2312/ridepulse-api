@@ -748,14 +748,15 @@ public class RideRepository {
         );
     }
 
-    public int autoActivateDuePlannedRides() {
+    public int autoActivateDuePlannedRides(int graceMinutes) {
         return jdbcTemplate.update(
                 """
                 update public.rides
                 set status = 'active'
                 where status = 'planned'
-                  and start_time <= now()
-                """
+                  and start_time <= now() - make_interval(mins => ?)
+                """,
+                graceMinutes
         );
     }
 

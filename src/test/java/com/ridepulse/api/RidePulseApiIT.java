@@ -1227,10 +1227,10 @@ class RidePulseApiIT {
                         && n.message().contains("Awesome monsoon grip")
         ));
 
-        // 3. Scheduled auto-start transitions due planned rides whose start_time <= now() into 'active'
+        // 3. Scheduled auto-start waits for 30-min post-rollout grace window (start_time + 30m <= now())
         CreateRideRequest dueRideReq = new CreateRideRequest(
                 "Dawn Auto-Start Nandi Run",
-                "Auto-activates when start time arrives.",
+                "Auto-activates 30 mins after start time.",
                 "Bangalore -> Nandi Hills",
                 "chill",
                 130,
@@ -1247,8 +1247,23 @@ class RidePulseApiIT {
                 new HttpEntity<>(dueRideReq, host.headers()),
                 RideDetailResponse.class
         ).getBody().ride().id();
+
+        // Within 30m grace window (15 mins after start_time): must remain 'planned'
         jdbcTemplate.update(
-                "update public.rides set start_time = now() - interval '5 minutes' where id = ?",
+                "update public.rides set start_time = now() - interval '15 minutes' where id = ?",
+                dueRideId
+        );
+        lifecycleScheduler.autoStartDueRides();
+        RideDetailResponse stillPlanned = restTemplate.getForEntity(
+                "/api/rides/" + dueRideId,
+                RideDetailResponse.class
+        ).getBody();
+        assertNotNull(stillPlanned);
+        assertEquals("planned", stillPlanned.ride().status());
+
+        // Past 30m grace window (35 mins after start_time): auto-transitions to 'active'
+        jdbcTemplate.update(
+                "update public.rides set start_time = now() - interval '35 minutes' where id = ?",
                 dueRideId
         );
         int activatedCount = lifecycleScheduler.autoStartDueRides();
