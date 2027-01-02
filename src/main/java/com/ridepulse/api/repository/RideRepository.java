@@ -749,13 +749,19 @@ public class RideRepository {
     }
 
     public int autoActivateDuePlannedRides(int graceMinutes) {
-        return jdbcTemplate.update(
+        return autoActivateDuePlannedRideIds(graceMinutes).size();
+    }
+
+    public List<Long> autoActivateDuePlannedRideIds(int graceMinutes) {
+        return jdbcTemplate.query(
                 """
                 update public.rides
                 set status = 'active'
                 where status = 'planned'
                   and start_time <= now() - make_interval(mins => ?)
+                returning id
                 """,
+                (rs, rowNum) -> rs.getLong("id"),
                 graceMinutes
         );
     }

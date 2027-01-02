@@ -1,7 +1,10 @@
 package com.ridepulse.api.pipeline.core;
 
+import com.ridepulse.api.event.PipelineCommittedEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -25,11 +28,22 @@ public class WritePipelineOrchestrator {
     private final Map<OperationType, IContextFactory<?, ?>> contextFactoryRegistry;
     private final PipelineStepFactory stepFactory;
     private final TransactionTemplate writeTransactionTemplate;
+    private final ApplicationEventPublisher eventPublisher;
 
     public WritePipelineOrchestrator(
             List<IContextFactory<?, ?>> contextFactories,
             PipelineStepFactory stepFactory,
             PlatformTransactionManager transactionManager
+    ) {
+        this(contextFactories, stepFactory, transactionManager, null);
+    }
+
+    @Autowired
+    public WritePipelineOrchestrator(
+            List<IContextFactory<?, ?>> contextFactories,
+            PipelineStepFactory stepFactory,
+            PlatformTransactionManager transactionManager,
+            ApplicationEventPublisher eventPublisher
     ) {
         Map<OperationType, IContextFactory<?, ?>> map = new EnumMap<>(OperationType.class);
         if (contextFactories != null) {
@@ -44,6 +58,7 @@ public class WritePipelineOrchestrator {
         }
         this.contextFactoryRegistry = map;
         this.stepFactory = stepFactory;
+        this.eventPublisher = eventPublisher;
 
         TransactionTemplate tpl = new TransactionTemplate(transactionManager);
         tpl.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
@@ -82,7 +97,18 @@ public class WritePipelineOrchestrator {
                         context.callerRiderId(),
                         elapsedMs
                 );
-                return context.getResult();
+                RES result = context.getResult();
+                if (eventPublisher != null) {
+                    eventPublisher.publishEvent(
+                            new PipelineCommittedEvent(
+                                    operationType,
+                                    context.callerRiderId(),
+                                    command,
+                                    result
+                            )
+                    );
+                }
+                return result;
             } catch (RuntimeException | Error ex) {
                 status.setRollbackOnly();
                 log.warn(
