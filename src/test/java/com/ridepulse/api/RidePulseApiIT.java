@@ -10,6 +10,7 @@ import com.ridepulse.api.dto.ApiDtos.GoogleAuthResponse;
 import com.ridepulse.api.dto.ApiDtos.GoogleUserInfo;
 import com.ridepulse.api.dto.ApiDtos.PreferenceCatalogResponse;
 import com.ridepulse.api.dto.ApiDtos.PreferenceOptionDto;
+import com.ridepulse.api.dto.ApiDtos.PublicRiderProfileResponse;
 import com.ridepulse.api.dto.ApiDtos.RideDetailResponse;
 import com.ridepulse.api.dto.ApiDtos.RideSummaryDto;
 import com.ridepulse.api.dto.ApiDtos.RiderPreferenceDto;
@@ -455,5 +456,52 @@ class RidePulseApiIT {
                 String.class
         );
         assertEquals(HttpStatus.BAD_REQUEST, hostLeaveRes.getStatusCode());
+    }
+
+    @Test
+    @Order(10)
+    void riderProfileByIdEnforcesGuestMinimalViewAndAuthenticatedFullView() {
+        HttpHeaders hostHeaders = new HttpHeaders();
+        hostHeaders.setBearerAuth(accessJwt);
+
+        RiderProfileResponse me = restTemplate.exchange(
+                "/api/riders/me",
+                HttpMethod.GET,
+                new HttpEntity<>(hostHeaders),
+                RiderProfileResponse.class
+        ).getBody();
+        assertNotNull(me);
+
+        // 1. Logged-out guest receives basic rider info only (no rides or preferences)
+        ResponseEntity<PublicRiderProfileResponse> guestRes = restTemplate.getForEntity(
+                "/api/riders/" + me.id(),
+                PublicRiderProfileResponse.class
+        );
+        assertEquals(HttpStatus.OK, guestRes.getStatusCode());
+        assertNotNull(guestRes.getBody());
+        assertEquals(me.id(), guestRes.getBody().id());
+        assertEquals(me.username(), guestRes.getBody().username());
+        assertTrue(guestRes.getBody().preferences().isEmpty());
+        assertTrue(guestRes.getBody().rides().isEmpty());
+
+        // 2. Logged-in rider receives full preferences and hosted/joined rides
+        ResponseEntity<PublicRiderProfileResponse> authedRes = restTemplate.exchange(
+                "/api/riders/" + me.id(),
+                HttpMethod.GET,
+                new HttpEntity<>(hostHeaders),
+                PublicRiderProfileResponse.class
+        );
+        assertEquals(HttpStatus.OK, authedRes.getStatusCode());
+        assertNotNull(authedRes.getBody());
+        assertFalse(authedRes.getBody().preferences().isEmpty());
+        assertTrue(authedRes.getBody().rides().stream()
+                .anyMatch(r -> "Nandi Sunrise & Coffee Run".equals(r.title())));
+
+        // 3. Unknown numeric ID returns 404
+        ResponseEntity<String> missingRes = restTemplate.getForEntity(
+                "/api/riders/999999",
+                String.class
+        );
+        assertEquals(HttpStatus.NOT_FOUND, missingRes.getStatusCode());
     }
 }

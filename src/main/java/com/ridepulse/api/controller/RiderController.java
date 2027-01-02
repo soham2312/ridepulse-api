@@ -1,5 +1,6 @@
 package com.ridepulse.api.controller;
 
+import com.ridepulse.api.dto.ApiDtos.PublicRiderProfileResponse;
 import com.ridepulse.api.dto.ApiDtos.RiderPreferenceDto;
 import com.ridepulse.api.dto.ApiDtos.RiderProfileResponse;
 import com.ridepulse.api.dto.ApiDtos.RiderSummaryDto;
@@ -11,6 +12,7 @@ import com.ridepulse.api.security.AuthResolver;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -71,6 +73,15 @@ public class RiderController {
                 !taken,
                 taken ? "Handle is already taken" : "Handle is available"
         ));
+    }
+
+    @GetMapping("/{riderId:\\d+}")
+    public ResponseEntity<PublicRiderProfileResponse> getRiderProfileById(
+            @PathVariable Long riderId,
+            @RequestHeader(value = "Authorization", required = false) String authHeader
+    ) {
+        Long viewerId = authResolver.optionalRiderId(authHeader);
+        return ResponseEntity.ok(repository.getPublicRiderProfileById(riderId, viewerId));
     }
 
     @GetMapping("/me")

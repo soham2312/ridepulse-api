@@ -4,6 +4,7 @@ import com.ridepulse.api.dto.ApiDtos.CreateRideRequest;
 import com.ridepulse.api.dto.ApiDtos.CreateRideStopRequest;
 import com.ridepulse.api.dto.ApiDtos.PreferenceCategoryDto;
 import com.ridepulse.api.dto.ApiDtos.PreferenceOptionDto;
+import com.ridepulse.api.dto.ApiDtos.PublicRiderProfileResponse;
 import com.ridepulse.api.dto.ApiDtos.RideDetailResponse;
 import com.ridepulse.api.dto.ApiDtos.RideParticipantDto;
 import com.ridepulse.api.dto.ApiDtos.RideStopDto;
@@ -79,6 +80,86 @@ public class RidePulseRepository {
                 RIDER_ROW_MAPPER,
                 riderId
         ).stream().findFirst();
+    }
+
+    public PublicRiderProfileResponse getPublicRiderProfileById(Long targetRiderId, Long viewerRiderId) {
+        RiderSummaryDto rider = findRiderById(targetRiderId)
+                .orElseThrow(() -> new NoSuchElementException("Rider not found"));
+        if (viewerRiderId == null) {
+            return new PublicRiderProfileResponse(
+                    rider.id(),
+                    rider.username(),
+                    rider.displayName(),
+                    rider.avatarUrl(),
+                    rider.bikeModel(),
+                    rider.createdAt(),
+                    List.of(),
+                    List.of()
+            );
+        }
+        List<RiderPreferenceDto> prefs = findRiderPreferences(rider.id());
+        List<RideSummaryDto> rides = findRidesForRider(rider.id(), viewerRiderId);
+        return new PublicRiderProfileResponse(
+                rider.id(),
+                rider.username(),
+                rider.displayName(),
+                rider.avatarUrl(),
+                rider.bikeModel(),
+                rider.createdAt(),
+                prefs,
+                rides
+        );
+    }
+
+    public List<RideSummaryDto> findRidesForRider(Long targetRiderId, Long viewerRiderId) {
+        List<RideSummaryDto> base = jdbcTemplate.query(
+                """
+                select r.id,
+                       r.creator_id,
+                       host.username as host_username,
+                       host.avatar_url as host_avatar_url,
+                       r.title,
+                       r.description,
+                       r.route_summary,
+                       r.ride_style,
+                       r.distance_km,
+                       r.max_riders,
+                       (select count(*) from public.ride_participants rp
+                        where rp.ride_id = r.id and rp.status = 'joined') as participant_count,
+                       (select count(*) from public.ride_stops rs
+                        where rs.ride_id = r.id) as stop_count,
+                       exists (
+                           select 1 from public.ride_participants rp
+                           where rp.ride_id = r.id and rp.rider_id = ? and rp.status = 'joined'
+                       ) as joined_by_me,
+                       r.status,
+                       r.start_time
+                from public.rides r
+                join public.riders host on host.id = r.creator_id
+                where r.status in ('active', 'planned', 'completed')
+                  and (
+                      r.creator_id = ?
+                      or exists (
+                          select 1 from public.ride_participants rp
+                          where rp.ride_id = r.id and rp.rider_id = ? and rp.status = 'joined'
+                      )
+                  )
+                order by
+                  case r.status
+                    when 'active' then 1
+                    when 'planned' then 2
+                    else 3
+                  end,
+                  case when r.status = 'planned' then r.start_time end asc,
+                  r.start_time desc
+                limit 100
+                """,
+                (rs, rowNum) -> mapRideSummary(rs),
+                viewerRiderId == null ? -1L : viewerRiderId,
+                targetRiderId,
+                targetRiderId
+        );
+        return attachTagsToRides(base);
     }
 
     public RiderProfileResponse getRiderProfile(Long riderId) {
